@@ -670,7 +670,7 @@ class BaseModel(ABC):
                 chains=chains,
                 low_rank_modified_mass_matrix=True,
                 progress_bar=self.verbose,
-                discard_tuned_samples=False,
+                save_warmup=True,
                 seed=self.seed,
                 **nuts_kwargs,
                 **kwargs,
