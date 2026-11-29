@@ -16,6 +16,8 @@ from pymc.model.transform.optimization import freeze_dims_and_data
 
 import pytensor.tensor as pt
 
+import nutpie
+
 import arviz as az
 import arviz.labels as azl
 import graphviz
@@ -628,15 +630,6 @@ class BaseModel(ABC):
         # reset convergence checks
         self.reset_results()
 
-        # catch non-standard initialization for non-pymc samplers
-        if (
-            "nuts_sampler" in kwargs.keys()
-            and kwargs["nuts_sampler"] != "pymc"
-            and init != "auto"
-        ):
-            init = "auto"
-            warnings.warn("setting init='auto' for non-pymc sampler")
-
         if init == "auto":
             init = "jitter+adapt_diag"
 
@@ -665,24 +658,45 @@ class BaseModel(ABC):
             **init_kwargs,
         )
 
-        # if we're using custom initialization, then drop nuts
-        # arguments from pm.sample
-        if initial_points is not None:
-            nuts_kwargs = {}
-
-        with frozen_model:
-            self.trace = pm.sample(
-                init=init,
-                initvals=initial_points,
-                step=step,
+        if "nuts_sampler" in kwargs.keys() and kwargs["nuts_sampler"] in [
+            "nutpie",
+        ]:
+            initial_point = initial_points[0]
+            compiled = nutpie.compile_pymc_model(
+                frozen_model, initial_points=initial_point
+            )
+            self.trace = nutpie.sample(
+                compiled,
                 chains=chains,
+                low_rank_modified_mass_matrix=True,
                 progressbar=self.verbose,
                 discard_tuned_samples=False,
-                compute_convergence_checks=False,
-                random_seed=self.seed,
+                seed=self.seed,
                 **nuts_kwargs,
                 **kwargs,
             )
+
+        else:
+            # if we're using custom initialization, then drop nuts
+            # arguments from pm.sample
+            if initial_points is not None:
+                nuts_kwargs = {}
+
+            with frozen_model:
+                self.trace = pm.sample(
+                    init=init,
+                    initvals=initial_points,
+                    step=step,
+                    chains=chains,
+                    progressbar=self.verbose,
+                    discard_tuned_samples=False,
+                    compute_convergence_checks=False,
+                    random_seed=self.seed,
+                    **nuts_kwargs,
+                    **kwargs,
+                )
+
+        with frozen_model:
             if self.verbose:
                 print("Adding log-likelihood to trace")
             pm.compute_log_likelihood(self.trace, progressbar=self.verbose)
