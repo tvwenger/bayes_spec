@@ -61,9 +61,10 @@ def plot_predictive(
             c = next(color)
             # plot predictives
             outcomes = predictive[key].sel(chain=chain).data
-            axes[idx][0].plot(
+            axes[idx][0].step(
                 dataset.spectral,
                 outcomes.T,
+                where="mid",
                 linestyle="-",
                 color=c,
                 alpha=0.5,
@@ -71,10 +72,12 @@ def plot_predictive(
             )
 
         # plot data
-        axes[idx][0].plot(
+        axes[idx][0].step(
             dataset.spectral,
             dataset.brightness,
-            "k-",
+            where="mid",
+            color="k",
+            linestyle="-",
         )
         axes[idx][0].set_xlabel(dataset.xlabel)
         axes[idx][0].set_ylabel(dataset.ylabel)
