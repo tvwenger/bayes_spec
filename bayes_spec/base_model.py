@@ -532,33 +532,30 @@ class BaseModel(ABC):
 
     def fit(
         self,
-        n: int = 100_000,
+        n: int = 20_000,
         draws: int = 1_000,
-        rel_tolerance: float = 0.001,
-        abs_tolerance: float = 0.001,
+        rel_tolerance: float = 0.01,
+        abs_tolerance: float = 0.01,
         learning_rate: float = 0.01,
-        obj_n_mc: int = 25,
-        n_win: int = 100,
+        obj_n_mc: int = 1,
         total_grad_norm_constraint: float = 10.0,
         start: Optional[dict] = None,
         **kwargs,
     ):
         """Approximate posterior distribution using Variational Inference (VI).
 
-        :param n: Number of VI iterations, defaults to 100_000
+        :param n: Number of VI iterations, defaults to 20_000
         :type n: int, optional
         :param draws: Number of posterior samples to draw, defaults to 1_000
         :type draws: int, optional
-        :param rel_tolerance: Relative parameter tolerance for VI convergence, defaults to 0.001
+        :param rel_tolerance: Relative parameter tolerance for VI convergence, defaults to 0.01
         :type rel_tolerance: float, optional
-        :param abs_tolerance: Absolute parameter tolerance for VI convergence, defaults to 0.001
+        :param abs_tolerance: Absolute parameter tolerance for VI convergence, defaults to 0.01
         :type abs_tolerance: float, optional
         :param learning_rate: VI learning rate, defaults to 0.01
         :type learning_rate: float, optional
-        :param obj_n_mc: Number of Monte Carlo gradient samples, defaults to 25
+        :param obj_n_mc: Number of Monte Carlo gradient samples, defaults to 1
         :type obj_n_mc: int, optional
-        :param n_win: Number of samples to include in gradient estimate, defaults to 100
-        :type n_win: int, optional
         :param total_grad_norm_constraint: Normalized gradient threshold, defaults to 10.0
         :type total_grad_norm_constraint: float, optional
         :param start: Starting point, defaults to None
@@ -591,9 +588,7 @@ class BaseModel(ABC):
                 progressbar=self.verbose,
                 callbacks=callbacks,
                 obj_n_mc=obj_n_mc,
-                obj_optimizer=pm.adagrad_window(
-                    learning_rate=learning_rate, n_win=n_win
-                ),
+                obj_optimizer=pm.adam(learning_rate=learning_rate),
                 total_grad_norm_constraint=total_grad_norm_constraint,
                 **kwargs,
             )
