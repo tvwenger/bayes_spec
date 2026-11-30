@@ -653,7 +653,6 @@ class BaseModel(ABC):
             init=init,
             n_init=n_init,
             chains=chains,
-            nuts_kwargs=nuts_kwargs,
             seed=self.seed,
             verbose=self.verbose,
             **init_kwargs,
@@ -667,7 +666,6 @@ class BaseModel(ABC):
             self.trace = nutpie.sample(
                 compiled,
                 chains=chains,
-                low_rank_modified_mass_matrix=True,
                 progress_bar=self.verbose,
                 save_warmup=True,
                 seed=self.seed,
