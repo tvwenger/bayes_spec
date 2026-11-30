@@ -605,8 +605,9 @@ class BaseModel(ABC):
         self,
         init: str = "advi+adapt_diag",
         n_init: int = 100_000,
-        chains: int = 4,
         init_kwargs: Optional[dict] = None,
+        nuts_sampler: Optional[str] = "pymc",
+        chains: int = 4,
         nuts_kwargs: Optional[dict] = None,
         **kwargs,
     ):
@@ -616,14 +617,17 @@ class BaseModel(ABC):
         :type init: str, optional
         :param n_init: Number of initialization iterations, defaults to 100_000
         :type n_init: int, optional
-        :param chains: Number of independent Markov chains, defaults to 4
-        :type chains: int, optional
         :param init_kwargs: Keyword arguments passed to :func:`init_nuts`, defaults to None
         :type init_kwargs: Optional[dict], optional
+        :param nuts_sampler: NUTS sampler strategy, defaults to "pymc"
+        :type nuts_sampler: Optional[str], optional
+        :param chains: Number of independent Markov chains, defaults to 4
+        :type chains: int, optional
         :param nuts_kwargs: Keyword arguments passed to :func:`pymc.NUTS`, defaults to None
         :type nuts_kwargs: Optional[dict], optional
         :param `**kwargs`: Additional arguments passed to :func:`pymc.sample`
         """
+
         # validate
         assert self._validate()
 
@@ -640,10 +644,7 @@ class BaseModel(ABC):
 
         # freeze model for JAX samplers
         frozen_model = self.model
-        if "nuts_sampler" in kwargs.keys() and kwargs["nuts_sampler"] in [
-            "numpyro",
-            "blackjax",
-        ]:
+        if nuts_sampler in ["numpyro", "blackjax"]:
             frozen_model = freeze_dims_and_data(self.model)
 
         # attempt custom initialization
@@ -658,9 +659,7 @@ class BaseModel(ABC):
             **init_kwargs,
         )
 
-        if "nuts_sampler" in kwargs.keys() and kwargs["nuts_sampler"] in [
-            "nutpie",
-        ]:
+        if nuts_sampler in ["nutpie"]:
             initial_point = initial_points[0]
             compiled = nutpie.compile_pymc_model(
                 frozen_model, initial_points=initial_point
@@ -692,6 +691,7 @@ class BaseModel(ABC):
                     discard_tuned_samples=False,
                     compute_convergence_checks=False,
                     random_seed=self.seed,
+                    nuts_sampler=nuts_sampler,
                     **nuts_kwargs,
                     **kwargs,
                 )
