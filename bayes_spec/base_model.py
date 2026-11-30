@@ -647,18 +647,19 @@ class BaseModel(ABC):
         if nuts_sampler in ["numpyro", "blackjax"]:
             frozen_model = freeze_dims_and_data(self.model)
 
-        # attempt custom initialization
-        initial_points, step = init_nuts(
-            self.model,
-            init=init,
-            n_init=n_init,
-            chains=chains,
-            seed=self.seed,
-            verbose=self.verbose,
-            **init_kwargs,
-        )
-
         if nuts_sampler in ["nutpie"]:
+            # attempt custom initialization
+            initial_points, _ = init_nuts(
+                self.model,
+                init=init,
+                n_init=n_init,
+                chains=chains,
+                seed=self.seed,
+                verbose=self.verbose,
+                nuts_kwargs={},
+                **init_kwargs,
+            )
+
             initial_point = initial_points[0]
             compiled = nutpie.compile_pymc_model(
                 frozen_model, initial_points=initial_point
@@ -674,6 +675,18 @@ class BaseModel(ABC):
             )
 
         else:
+            # attempt custom initialization
+            initial_points, step = init_nuts(
+                self.model,
+                init=init,
+                n_init=n_init,
+                chains=chains,
+                seed=self.seed,
+                verbose=self.verbose,
+                nuts_kwargs=nuts_kwargs,
+                **init_kwargs,
+            )
+
             # if we're using custom initialization, then drop nuts
             # arguments from pm.sample
             if initial_points is not None:
