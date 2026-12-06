@@ -609,6 +609,7 @@ class BaseModel(ABC):
         nuts_sampler: Optional[str] = "pymc",
         chains: int = 4,
         nuts_kwargs: Optional[dict] = None,
+        nutpie_kwargs: Optional[dict] = None,
         **kwargs,
     ):
         """Sample posterior distribution using MCMC.
@@ -625,6 +626,9 @@ class BaseModel(ABC):
         :type chains: int, optional
         :param nuts_kwargs: Keyword arguments passed to :func:`pymc.NUTS`, defaults to None
         :type nuts_kwargs: Optional[dict], optional
+        :param `**kwargs`: Additional arguments passed to :func:`pymc.sample`
+        :param nutpie_kwargs: Keyword arguments passed to :func:`compile_pymc_model`, defaults to None
+        :type nutpie_kwargs: Optional[dict], optional
         :param `**kwargs`: Additional arguments passed to :func:`pymc.sample`
         """
 
@@ -662,7 +666,9 @@ class BaseModel(ABC):
 
             initial_point = initial_points[0]
             compiled = nutpie.compile_pymc_model(
-                frozen_model, initial_points=initial_point
+                frozen_model,
+                initial_points=initial_point,
+                **nutpie_kwargs,
             )
             self.trace = nutpie.sample(
                 compiled,
