@@ -700,6 +700,9 @@ class BaseModel(ABC):
             if initial_points is not None:
                 nuts_kwargs = {}
 
+            if nuts_sampler in ["numpyro", "blackjax"]:
+                step = None
+
             with frozen_model:
                 self.trace = pm.sample(
                     init=init,
