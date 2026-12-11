@@ -6,12 +6,12 @@ Trey V. Wenger; tvwenger@gmail.com
 This code is licensed under MIT license (see LICENSE for details)
 """
 
-import warnings
 from abc import ABC, abstractmethod
 from typing import Optional, Iterable
 
 import pymc as pm
-from pymc.variational.callbacks import CheckParametersConvergence
+from pymc.variational import Approximation
+from pymc.variational.callbacks import CheckParametersConvergence, Tracker
 from pymc.model.transform.optimization import freeze_dims_and_data
 from pymc.step_methods.hmc import quadpotential
 
@@ -20,8 +20,8 @@ import pytensor.tensor as pt
 import nutpie
 
 import arviz as az
-import arviz.labels as azl
 import graphviz
+import xarray as xr
 
 import numpy as np
 from numpy.polynomial import Polynomial
@@ -105,7 +105,7 @@ class BaseModel(ABC):
         self.fit_tracker = None
         self.fit_mean = None
         self.fit_std = None
-        self.trace: az.InferenceData = None
+        self.trace: Optional[xr.DataTree] = None
         self.solutions: list = []
         self._chains_converged: bool = None
 
@@ -236,13 +236,13 @@ class BaseModel(ABC):
         return len(self.solutions) == 1
 
     @property
-    def labeller(self) -> azl.MapLabeller:
+    def labeller(self) -> az.labels.MapLabeller:
         """Get the arviz labeller.
 
         :return: Arviz labeller
-        :rtype: azl.MapLabeller
+        :rtype: arviz.labels.MapLabeller
         """
-        return azl.MapLabeller(var_name_map=self.var_name_map)
+        return az.labels.MapLabeller(var_name_map=self.var_name_map)
 
     def _validate(self) -> bool:
         """Validate the model by checking the log probability at the initial point.
@@ -320,12 +320,16 @@ class BaseModel(ABC):
 
         # likelihood samples
         if chain is None:
-            chain = self.trace[f"solution_{solution}"].chain
-        lnlike = self.trace["log_likelihood"].sel(chain=chain)
+            chain = self.trace[f"solution_{solution}"]["chain"].values
+        lnlike = self.trace["log_likelihood"].to_dataset().sel(chain=chain)
 
-        spec_dims = [f"{key}_dim_0" for key in self.data.keys()]
-        spec_sum_lnlike = lnlike.sum(dim=spec_dims)
-        sum_lnlike = np.sum([spec_sum_lnlike[key] for key in self.data.keys()], axis=0)
+        # sum log-likelihood over the spectral axis of each dataset, then over datasets
+        sum_lnlike = 0.0
+        for key in self.data.keys():
+            spec_dims = [
+                dim for dim in lnlike[key].dims if dim not in ["chain", "draw"]
+            ]
+            sum_lnlike = sum_lnlike + lnlike[key].sum(dim=spec_dims).values
         return np.mean(sum_lnlike)
 
     def bic(self, chain: Optional[int] = None, solution: Optional[int] = None) -> float:
@@ -475,19 +479,19 @@ class BaseModel(ABC):
 
         return baseline_model, ripple_model
 
-    def sample_prior_predictive(self, samples: int = 50) -> az.InferenceData:
+    def sample_prior_predictive(self, samples: int = 50) -> xr.DataTree:
         """Generate prior predictive samples
 
         :param samples: Number of prior predictive samples to draw, defaults to 50
         :type samples: int, optional
-        :return: Prior predictive samples
-        :rtype: az.InferenceData
+        :return: Prior and prior predictive samples (``prior`` and ``prior_predictive`` groups)
+        :rtype: xr.DataTree
         """
         # validate
         assert self._validate()
 
         with self.model:
-            trace = pm.sample_prior_predictive(samples=samples, random_seed=self.seed)
+            trace = pm.sample_prior_predictive(draws=samples, random_seed=self.seed)
 
         return trace
 
@@ -495,7 +499,7 @@ class BaseModel(ABC):
         self,
         solution: Optional[int] = None,
         thin: int = 100,
-    ) -> az.InferenceData:
+    ) -> xr.DataTree:
         """Generate posterior predictive samples
 
         :param solution: Draw posterior predictive samples from this solution index. If None, draw samples from
@@ -504,8 +508,8 @@ class BaseModel(ABC):
         :param thin: Thin posterior samples by keeping one in :param:thin, defaults to 100
         :type thin: int, optional
         :raises ValueError: No posterior samples
-        :return: Posterior predictive samples
-        :rtype: az.InferenceData
+        :return: Posterior predictive samples (``posterior_predictive`` and ``observed_data`` groups)
+        :rtype: xr.DataTree
         """
         # validate
         assert self._validate()
@@ -513,16 +517,11 @@ class BaseModel(ABC):
         if self.trace is None:
             raise ValueError("Model has no posterior samples. Try fit() or sample().")
 
+        group = "posterior" if solution is None else f"solution_{solution}"
+        posterior = self.trace[group].to_dataset().sel(draw=slice(None, None, thin))
         with self.model:
-            if solution is None:
-                posterior = self.trace.posterior.sel(draw=slice(None, None, thin))
-            else:
-                posterior = self.trace[f"solution_{solution}"].sel(
-                    draw=slice(None, None, thin)
-                )
             trace = pm.sample_posterior_predictive(
                 posterior,
-                extend_inferencedata=True,
                 random_seed=self.seed,
             )
 
@@ -572,7 +571,7 @@ class BaseModel(ABC):
                 random_seed=self.seed,
                 start=start,
             )
-            self.fit_tracker = pm.callbacks.Tracker(
+            self.fit_tracker = Tracker(
                 mean=self.mean_field.approx.mean.eval,
                 std=self.mean_field.approx.std.eval,
             )
@@ -581,7 +580,7 @@ class BaseModel(ABC):
                 CheckParametersConvergence(tolerance=rel_tolerance, diff="relative"),
                 CheckParametersConvergence(tolerance=abs_tolerance, diff="absolute"),
             ]
-            self.approx: pm.Approximation = self.mean_field.fit(
+            self.approx: Approximation = self.mean_field.fit(
                 n=n,
                 progressbar=self.verbose,
                 callbacks=callbacks,
@@ -592,7 +591,7 @@ class BaseModel(ABC):
             )
             self.fit_mean = np.array(self.fit_tracker["mean"])
             self.fit_std = np.array(self.fit_tracker["std"])
-            self.trace = self.approx.sample(draws)
+            self.trace = self.approx.sample(draws, random_seed=self.seed)
             if compute_log_likelihood:
                 if self.verbose:
                     print("Adding log-likelihood to trace")
@@ -611,21 +610,25 @@ class BaseModel(ABC):
     ):
         """Sample posterior distribution using MCMC.
 
-        :param init: Initialization strategy, defaults to "custom"
+        :param init: Initialization strategy. If "custom", initialize the NUTS mass matrix and the starting
+            point of each chain from a variational inference approximation (see :func:`fit`). Otherwise, the
+            strategy is passed to :func:`pymc.sample`, defaults to "custom"
         :type init: str, optional
         :param n_init: Number of initialization iterations, defaults to 20_000
         :type n_init: int, optional
         :param init_kwargs: Keyword arguments passed to :func:`fit`, defaults to None
         :type init_kwargs: Optional[dict], optional
-        :param nuts_sampler: NUTS sampler strategy, defaults to "pymc"
+        :param nuts_sampler: NUTS sampler, one of "pymc", "nutpie", "numpyro", or "blackjax", defaults to "pymc"
         :type nuts_sampler: Optional[str], optional
         :param chains: Number of independent Markov chains, defaults to 4
         :type chains: int, optional
-        :param nuts_kwargs: Keyword arguments passed to :func:`pymc.NUTS`, defaults to None
+        :param nuts_kwargs: Keyword arguments passed to the NUTS sampler (e.g., `target_accept`). For the "pymc"
+            sampler these go to :func:`pymc.NUTS`, for "numpyro" and "blackjax" they go to :func:`pymc.sample` as
+            `nuts={...}`, and for "nutpie" they go to :func:`nutpie.sample`, defaults to None
         :type nuts_kwargs: Optional[dict], optional
         :param nutpie_kwargs: Keyword arguments passed to :func:`compile_pymc_model`, defaults to None
         :type nutpie_kwargs: Optional[dict], optional
-        :param `**kwargs`: Additional arguments passed to :func:`pymc.sample`
+        :param `**kwargs`: Additional arguments passed to :func:`pymc.sample` (or :func:`nutpie.sample`)
         """
 
         # validate
@@ -647,34 +650,44 @@ class BaseModel(ABC):
         step = None
         if init == "custom":
             if self.approx is None:
-                self.fit(n=n_init, draws=chains, **init_kwargs)
+                # we only need the approximation, so skip the log-likelihood
+                fit_kwargs = {"compute_log_likelihood": False, **init_kwargs}
+                self.fit(n=n_init, draws=chains, **fit_kwargs)
 
-            std_apoint = self.fit_std[-1]
-            cov = std_apoint**2
-            mean = self.fit_mean[-1]
-            n = len(cov)
-            potential = quadpotential.QuadPotentialDiagAdapt(n, mean, cov, 50)
-            with self.model:
-                step = pm.NUTS(potential=potential, **nuts_kwargs)
+            # Initialize the NUTS mass matrix from the VI approximation
+            if nuts_sampler == "pymc":
+                std_apoint = self.fit_std[-1]
+                cov = std_apoint**2
+                mean = self.fit_mean[-1]
+                n = len(cov)
+                potential = quadpotential.QuadPotentialDiagAdapt(n, mean, cov, 50)
+                with self.model:
+                    step = pm.NUTS(potential=potential, **nuts_kwargs)
 
-            # Filter deterministics from initial_points
-            initial_points = [
-                self.trace.sel(chain=0, draw=i).to_dict() for i in range(chains)
-            ]
-            value_var_names = [var.name for var in self.model.value_vars]
-            initial_points = [
-                {k: v for k, v in initial_point.items() if k in value_var_names}
-                for initial_point in initial_points
-            ]
-
-        if nuts_sampler in ["nutpie"]:
-            initial_point = initial_points[0]
-            compiled = nutpie.compile_pymc_model(
-                frozen_model,
-                initial_points=initial_point,
-                jitter_rvs=set(),
-                **nutpie_kwargs,
+            # Draw one starting point per chain from the VI approximation, keeping
+            # only the free (value) variables. Transformed names (e.g., "x_log__")
+            # are accepted by the pymc, nutpie, and JAX initial point functions.
+            vi_draws = self.approx.sample(
+                draws=chains, random_seed=self.seed, return_inferencedata=False
             )
+            value_var_names = set(var.name for var in self.model.value_vars)
+            initial_points = [
+                {
+                    name: value
+                    for name, value in vi_draws.point(i).items()
+                    if name in value_var_names
+                }
+                for i in range(chains)
+            ]
+
+        if nuts_sampler == "nutpie":
+            compile_kwargs = dict(nutpie_kwargs)
+            if initial_points is not None:
+                # nutpie takes a single initial point (strategy) for all chains.
+                # Start from the first VI draw without jitter.
+                compile_kwargs.setdefault("initial_points", initial_points[0])
+                compile_kwargs.setdefault("jitter_rvs", set())
+            compiled = nutpie.compile_pymc_model(frozen_model, **compile_kwargs)
             self.trace = nutpie.sample(
                 compiled,
                 chains=chains,
@@ -686,19 +699,20 @@ class BaseModel(ABC):
             )
 
         else:
-            # if we're using custom initialization and pymc sampler, then drop nuts
-            # arguments from pm.sample
-            if initial_points is not None and nuts_sampler == "pymc":
-                nuts_kwargs = {}
-
-            nuts_sampler_kwargs = {}
-            if nuts_sampler in ["numpyro", "blackjax"]:
-                step = None
-                nuts_sampler_kwargs = {"jitter": False}
+            # PyMC >= 6 takes NUTS arguments via `nuts={...}`. If we already built
+            # the NUTS step (custom initialization), they were passed there.
+            nuts = {} if step is not None else dict(nuts_kwargs)
+            if nuts_sampler in ["numpyro", "blackjax"] and initial_points is not None:
+                # do not jitter the VI starting points
+                nuts.setdefault("jitter", False)
+            sample_kwargs = dict(kwargs)
+            if nuts:
+                sample_kwargs["nuts"] = nuts
 
             with frozen_model:
                 self.trace = pm.sample(
-                    init=init,
+                    # "custom" is a bayes_spec strategy, which pymc does not know
+                    init="auto" if init == "custom" else init,
                     initvals=initial_points,
                     step=step,
                     chains=chains,
@@ -707,9 +721,7 @@ class BaseModel(ABC):
                     compute_convergence_checks=False,
                     random_seed=self.seed,
                     nuts_sampler=nuts_sampler,
-                    nuts_sampler_kwargs=nuts_sampler_kwargs,
-                    **nuts_kwargs,
-                    **kwargs,
+                    **sample_kwargs,
                 )
 
         with frozen_model:
@@ -749,18 +761,21 @@ class BaseModel(ABC):
     def solve(self, **kwargs):
         """Identify unique solutions and break the labeling degeneracy.
         Adds new groups to the `trace` called `solution_{idx}` with the label-corrected posterior
-        samples of each unique solution.
+        samples of each unique solution. Access them like `model.trace["solution_0"]` or
+        `model.trace.solution_0`. Note that ArviZ functions select a group with the `group` argument,
+        e.g., `arviz.summary(model.trace, group="solution_0")`.
 
         :param kwargs: Keyword arguments passed to :func:`cluster_posterior`
         """
         # Drop solutions if they already exist in trace
-        for group in list(self.trace.groups()):
-            if "solution" in group:  # pragma: no cover
+        for group in list(self.trace.children):
+            if group.startswith("solution_"):  # pragma: no cover
                 del self.trace[group]
 
         self.solutions = []
+        posterior = self.trace["posterior"].to_dataset()
         solutions = cluster_posterior(
-            self.trace.posterior,
+            posterior,
             self.n_clouds,
             self._cluster_features,
             seed=self.seed,
@@ -783,12 +798,9 @@ class BaseModel(ABC):
         assigned_chains = []
         for solution in solutions:
             assigned_chains += list(solution["label_orders"].keys())
-        if self.verbose and len(assigned_chains) < len(
-            self.trace.posterior.chain
-        ):  # pragma: no cover
-            print(
-                f"{len(assigned_chains)} of {len(self.trace.posterior.chain)} chains appear converged."
-            )
+        num_chains = len(posterior.chain)
+        if self.verbose and len(assigned_chains) < num_chains:  # pragma: no cover
+            print(f"{len(assigned_chains)} of {num_chains} chains appear converged.")
 
         for solution_idx, solution in enumerate(solutions):
             # report labeling degeneracy
@@ -803,13 +815,8 @@ class BaseModel(ABC):
                     print(f"Chain {chain} order: {label_order}")
                 print(f"Adopting (first) most common order: {solution['label_order']}")
 
-            # Add solution to the trace
-            with warnings.catch_warnings(action="ignore"):
-                self.trace.add_groups(
-                    **{
-                        f"solution_{solution_idx}": solution["posterior_clustered"],
-                        "coords": solution["coords"],
-                        "dims": solution["dims"],
-                    }
-                )
-                self.solutions.append(solution_idx)
+            # Add solution to the trace as a new group
+            self.trace[f"solution_{solution_idx}"] = xr.DataTree(
+                xr.Dataset(solution["posterior_clustered"], attrs=posterior.attrs)
+            )
+            self.solutions.append(solution_idx)

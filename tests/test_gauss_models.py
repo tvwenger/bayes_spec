@@ -11,8 +11,8 @@ import pytest
 
 import numpy as np
 
-import arviz as az
 import graphviz
+import xarray as xr
 
 from bayes_spec import SpecData
 from bayes_spec.models import GaussModel, GaussNoiseModel
@@ -50,7 +50,9 @@ _MODEL.add_likelihood()
 
 def test_gauss_model():
     assert isinstance(_MODEL.graph(), graphviz.sources.Source)
-    assert isinstance(_MODEL.sample_prior_predictive(), az.InferenceData)
+    prior = _MODEL.sample_prior_predictive(samples=10)
+    assert isinstance(prior, xr.DataTree)
+    assert prior.prior_predictive["observation"].sizes["draw"] == 10
     with pytest.raises(ValueError):
         _MODEL.sample_posterior_predictive()
 
@@ -100,8 +102,15 @@ def test_gauss_model_sample():
     assert model.unique_solution
     assert model.bic() < model.null_bic()
     assert model.bic(chain=0) < model.null_bic()
-    assert isinstance(model.sample_posterior_predictive(), az.InferenceData)
-    assert isinstance(model.sample_posterior_predictive(solution=0), az.InferenceData)
+    assert isinstance(model.sample_posterior_predictive(), xr.DataTree)
+    assert isinstance(model.sample_posterior_predictive(solution=0), xr.DataTree)
+    # solutions are stored as DataTree groups
+    assert "solution_0" in model.trace.children
+    solution_chains = set(model.trace.solution_0.chain.values)
+    assert solution_chains <= set(model.trace.posterior.chain.values)
+    # re-solving replaces existing solutions
+    model.solve()
+    assert model.solutions == [0]
 
 
 def test_gauss_model_ordered_sample():
@@ -134,14 +143,38 @@ def test_gauss_model_sample_smc():
     _MODEL.sample_smc(chains=2, draws=100)
 
 
+def test_gauss_model_sample_auto_nuts_kwargs():
+    # NUTS arguments are passed via pm.sample(nuts={...}) in pymc >= 6
+    _MODEL.sample(
+        init="auto",
+        tune=100,
+        draws=100,
+        chains=2,
+        cores=2,
+        nuts_kwargs={"target_accept": 0.9},
+    )
+
+
 def test_gauss_model_nutpie():
     # Sample with nutpie
     _MODEL.sample(nuts_sampler="nutpie", tune=100, draws=100)
+    assert isinstance(_MODEL.trace, xr.DataTree)
+    assert "log_likelihood" in _MODEL.trace.children
+
+
+def test_gauss_model_nutpie_auto():
+    # Sample with nutpie without custom initialization
+    _MODEL.sample(init="auto", nuts_sampler="nutpie", tune=100, draws=100)
 
 
 def test_gauss_model_numpyro():
     # Sample with numpyro
-    _MODEL.sample(nuts_sampler="numpyro", tune=100, draws=100)
+    _MODEL.sample(
+        nuts_sampler="numpyro",
+        tune=100,
+        draws=100,
+        nuts_kwargs={"target_accept": 0.9},
+    )
 
 
 def test_gauss_model_blackjax():

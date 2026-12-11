@@ -8,6 +8,7 @@ This code is licensed under MIT license (see LICENSE for details)
 """
 
 import numpy as np
+import arviz as az
 
 from matplotlib.axes import Axes
 
@@ -60,9 +61,12 @@ def test_plots():
             model.cloud_deterministics,
             combine_dims=["cloud"],
             labeller=model.labeller,
-        ).ravel()[0],
-        Axes,
+            kind="kde",
+            reference_values={"fwhm": [25.0], "velocity": 10.0},
+        ),
+        az.PlotMatrix,
     )
     assert isinstance(
-        plot_traces(model.trace.solution_0, model.cloud_deterministics).ravel()[0], Axes
+        plot_traces(model.trace.solution_0, model.cloud_deterministics),
+        az.PlotCollection,
     )
