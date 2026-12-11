@@ -7,18 +7,25 @@ on:
     paths:
       - "bayes_spec/**"
       - "tests/**"
+      - "requirements.txt"
+      - "pyproject.toml"
       - ".github/workflows/tests.yml"
 
 jobs:
   build:
-    name: Run Tests
+    name: Run Tests (Python ${{ matrix.python-version }})
     runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        # oldest and newest Python versions supported by pymc 6
+        python-version: ["3.12", "3.14"]
     steps:
       - uses: actions/checkout@v4
       - name: Set up Python
         uses: actions/setup-python@v4
         with:
-          python-version: "3.14"
+          python-version: ${{ matrix.python-version }}
       - name: Setup Graphviz
         run: |
           sudo apt-get update
@@ -31,6 +38,7 @@ jobs:
         run: |
           python -m pytest --cov=bayes_spec/
       - name: Upload results to Codecov
+        if: matrix.python-version == '3.14'
         uses: codecov/codecov-action@v4
         with:
           token: ${{ secrets.CODECOV_TOKEN }}

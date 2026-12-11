@@ -40,13 +40,12 @@ Read below to get started, and check out the tutorials and guides here: https://
 
 Install with `pip` in a `conda` virtual environment:
 ```
-conda create --name bayes_spec -c conda-forge pymc pip
+conda create --name bayes_spec -c conda-forge "python>=3.12" "pymc>=6" pip
 conda activate bayes_spec
-# Due to a bug in arviz, this fork is temporarily necessary
-# See: https://github.com/arviz-devs/arviz/issues/2437
-pip install git+https://github.com/tvwenger/arviz.git@plot_pair_reference_labels
 pip install bayes_spec
 ```
+
+`bayes_spec` requires Python 3.12 or later, `pymc` version 6 or later, and `arviz` version 1.1 or later. Posterior samples (e.g., `model.trace`) are [`xarray.DataTree`](https://docs.xarray.dev/en/stable/user-guide/hierarchical-data.html) objects. If you need the older `pymc` 5 / `arviz` 0.x stack, install `bayes_spec<=1.9.4`.
 
 ## Development Installation
 
@@ -121,13 +120,13 @@ axes.ravel()[0].figure.show()
 # visualize posterior distribution
 from bayes_spec.plots import plot_pair
 
-axes = plot_pair(model.trace.solution_0, model.cloud_deterministics, labeller=model.labeller)
-axes.ravel()[0].figure.show()
+pc = plot_pair(model.trace.solution_0, model.cloud_deterministics, labeller=model.labeller)
+pc.show()  # or pc.savefig("posterior_pair.png")
 
 # get posterior summary statistics
 import arviz as az
 
-print(az.summary(model.trace.solution_0))
+print(az.summary(model.trace, group="solution_0"))
 ```
 
 ![posterior predictive](paper/posterior_predictive.png)
