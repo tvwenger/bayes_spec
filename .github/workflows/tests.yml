@@ -18,13 +18,15 @@ jobs:
       - name: Set up Python
         uses: actions/setup-python@v4
         with:
-          python-version: "3.x"
+          python-version: "3.14"
+      - name: Setup Graphviz
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y graphviz graphviz-tools
       - name: Install dependencies
         run: |
           python -m pip install --upgrade pip pytest pytest-cov
           if [ -f requirements.txt ]; then pip install -r requirements.txt; fi
-      - name: Setup Graphviz
-        uses: ts-graphviz/setup-graphviz@v2.0.2
       - name: Test with pytest
         run: |
           python -m pytest --cov=bayes_spec/
