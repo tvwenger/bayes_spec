@@ -53,14 +53,15 @@ def init_nuts(
     :type seed: int, optional
     :param verbose: Verbose output, defaults to False
     :type verbose: bool, optional
-    :return: Initial point and step method
-    :rtype: tuple[list, pm.NUTS]
+    :return: Initial point and step method and VI
+    :rtype: tuple[list, pm.NUTS, pm.Approx]
     """
     initial_points = None
     step = None
+    approx = None
     allowed_init = ["advi+adapt_diag"]
     if init not in allowed_init:
-        return initial_points, step
+        return initial_points, step, approx
 
     with model:
         if verbose:
@@ -103,4 +104,4 @@ def init_nuts(
             for initial_point in initial_points
         ]
 
-    return initial_points, step
+    return initial_points, step, approx

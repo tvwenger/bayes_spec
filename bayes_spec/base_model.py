@@ -645,6 +645,8 @@ class BaseModel(ABC):
             init_kwargs = {}
         if nuts_kwargs is None:
             nuts_kwargs = {}
+        if nutpie_kwargs is None:
+            nutpie_kwargs = {}
 
         # freeze model for JAX samplers
         frozen_model = self.model
@@ -653,7 +655,7 @@ class BaseModel(ABC):
 
         if nuts_sampler in ["nutpie"]:
             # attempt custom initialization
-            initial_points, _ = init_nuts(
+            initial_points, _, self.approx = init_nuts(
                 self.model,
                 init=init,
                 n_init=n_init,
@@ -682,7 +684,7 @@ class BaseModel(ABC):
 
         else:
             # attempt custom initialization
-            initial_points, step = init_nuts(
+            initial_points, step, self.approx = init_nuts(
                 self.model,
                 init=init,
                 n_init=n_init,
