@@ -13,6 +13,7 @@ from typing import Optional, Iterable
 import pymc as pm
 from pymc.variational.callbacks import CheckParametersConvergence
 from pymc.model.transform.optimization import freeze_dims_and_data
+from pymc.step_methods.hmc import quadpotential
 
 import pytensor.tensor as pt
 
@@ -29,7 +30,6 @@ from scipy.stats import norm
 
 from bayes_spec import SpecData
 from bayes_spec.cluster_posterior import cluster_posterior
-from bayes_spec.nuts import init_nuts
 
 
 class BaseModel(ABC):
@@ -100,7 +100,14 @@ class BaseModel(ABC):
                 )
 
         # set results and convergence checks
-        self.reset_results()
+        self.mean_field = None
+        self.approx = None
+        self.fit_tracker = None
+        self.fit_mean = None
+        self.fit_std = None
+        self.trace: az.InferenceData = None
+        self.solutions: list = []
+        self._chains_converged: bool = None
 
     @abstractmethod
     def add_priors(self, *args, **kwargs):  # pragma: no cover
@@ -258,17 +265,6 @@ class BaseModel(ABC):
             )
 
         return True
-
-    def reset_results(self):
-        """Reset results and convergence checks."""
-        self.mean_field = None
-        self.approx = None
-        self.fit_tracker = None
-        self.fit_mean = None
-        self.fit_std = None
-        self.trace: az.InferenceData = None
-        self.solutions: list = []
-        self._chains_converged: bool = None
 
     def graph(self) -> graphviz.sources.Source:
         """Generate visualization of the model graph. The output can be displayed in-line in a Jupyter notebook,
@@ -542,6 +538,7 @@ class BaseModel(ABC):
         obj_n_mc: int = 1,
         total_grad_norm_constraint: float = 10.0,
         start: Optional[dict] = None,
+        compute_log_likelihood: bool = True,
         **kwargs,
     ):
         """Approximate posterior distribution using Variational Inference (VI).
@@ -562,14 +559,13 @@ class BaseModel(ABC):
         :type total_grad_norm_constraint: float, optional
         :param start: Starting point, defaults to None
         :type start: Optional[dict], optional
+        :param compute_log_likelihood: If True, compute log-likelihood for posterior samples, defaults to True
+        :type compute_log_likelihood: bool, optional
         :param `**kwargs`: Additional arguments passed to :func:`advi.fit`
         """
 
         # validate
         assert self._validate()
-
-        # reset convergence checks
-        self.reset_results()
 
         with self.model:
             self.mean_field = pm.ADVI(
@@ -597,14 +593,15 @@ class BaseModel(ABC):
             self.fit_mean = np.array(self.fit_tracker["mean"])
             self.fit_std = np.array(self.fit_tracker["std"])
             self.trace = self.approx.sample(draws)
-            if self.verbose:
-                print("Adding log-likelihood to trace")
-            pm.compute_log_likelihood(self.trace, progressbar=self.verbose)
+            if compute_log_likelihood:
+                if self.verbose:
+                    print("Adding log-likelihood to trace")
+                pm.compute_log_likelihood(self.trace, progressbar=self.verbose)
 
     def sample(
         self,
-        init: str = "advi+adapt_diag",
-        n_init: int = 100_000,
+        init: str = "custom",
+        n_init: int = 20_000,
         init_kwargs: Optional[dict] = None,
         nuts_sampler: Optional[str] = "pymc",
         chains: int = 4,
@@ -614,11 +611,11 @@ class BaseModel(ABC):
     ):
         """Sample posterior distribution using MCMC.
 
-        :param init: Initialization strategy, defaults to "advi+adapt_diag"
+        :param init: Initialization strategy, defaults to "custom"
         :type init: str, optional
-        :param n_init: Number of initialization iterations, defaults to 100_000
+        :param n_init: Number of initialization iterations, defaults to 20_000
         :type n_init: int, optional
-        :param init_kwargs: Keyword arguments passed to :func:`init_nuts`, defaults to None
+        :param init_kwargs: Keyword arguments passed to :func:`fit`, defaults to None
         :type init_kwargs: Optional[dict], optional
         :param nuts_sampler: NUTS sampler strategy, defaults to "pymc"
         :type nuts_sampler: Optional[str], optional
@@ -626,7 +623,6 @@ class BaseModel(ABC):
         :type chains: int, optional
         :param nuts_kwargs: Keyword arguments passed to :func:`pymc.NUTS`, defaults to None
         :type nuts_kwargs: Optional[dict], optional
-        :param `**kwargs`: Additional arguments passed to :func:`pymc.sample`
         :param nutpie_kwargs: Keyword arguments passed to :func:`compile_pymc_model`, defaults to None
         :type nutpie_kwargs: Optional[dict], optional
         :param `**kwargs`: Additional arguments passed to :func:`pymc.sample`
@@ -634,12 +630,6 @@ class BaseModel(ABC):
 
         # validate
         assert self._validate()
-
-        # reset convergence checks
-        self.reset_results()
-
-        if init == "auto":
-            init = "jitter+adapt_diag"
 
         if init_kwargs is None:
             init_kwargs = {}
@@ -653,23 +643,35 @@ class BaseModel(ABC):
         if nuts_sampler in ["numpyro", "blackjax"]:
             frozen_model = freeze_dims_and_data(self.model)
 
-        if nuts_sampler in ["nutpie"]:
-            # attempt custom initialization
-            initial_points, _, self.approx = init_nuts(
-                self.model,
-                init=init,
-                n_init=n_init,
-                chains=chains,
-                seed=self.seed,
-                verbose=self.verbose,
-                nuts_kwargs={},
-                **init_kwargs,
-            )
+        initial_points = None
+        step = None
+        if init == "custom":
+            if self.approx is None:
+                self.fit(n=n_init, draws=chains, **init_kwargs)
 
+            std_apoint = self.fit_std[-1]
+            cov = std_apoint**2
+            mean = self.fit_mean[-1]
+            n = len(cov)
+            potential = quadpotential.QuadPotentialDiagAdapt(n, mean, cov, 50)
+            step = pm.NUTS(potential=potential, **nuts_kwargs)
+
+            # Filter deterministics from initial_points
+            initial_points = [
+                self.trace.sel(chain=0, draw=i).to_dict() for i in range(chains)
+            ]
+            value_var_names = [var.name for var in self.model.value_vars]
+            initial_points = [
+                {k: v for k, v in initial_point.items() if k in value_var_names}
+                for initial_point in initial_points
+            ]
+
+        if nuts_sampler in ["nutpie"]:
             initial_point = initial_points[0]
             compiled = nutpie.compile_pymc_model(
                 frozen_model,
                 initial_points=initial_point,
+                jitter_rvs=set(),
                 **nutpie_kwargs,
             )
             self.trace = nutpie.sample(
@@ -683,25 +685,15 @@ class BaseModel(ABC):
             )
 
         else:
-            # attempt custom initialization
-            initial_points, step, self.approx = init_nuts(
-                self.model,
-                init=init,
-                n_init=n_init,
-                chains=chains,
-                seed=self.seed,
-                verbose=self.verbose,
-                nuts_kwargs=nuts_kwargs,
-                **init_kwargs,
-            )
-
-            # if we're using custom initialization, then drop nuts
+            # if we're using custom initialization and pymc sampler, then drop nuts
             # arguments from pm.sample
-            if initial_points is not None:
+            if initial_points is not None and nuts_sampler == "pymc":
                 nuts_kwargs = {}
 
+            nuts_sampler_kwargs = {}
             if nuts_sampler in ["numpyro", "blackjax"]:
                 step = None
+                nuts_sampler_kwargs = {"jitter": False}
 
             with frozen_model:
                 self.trace = pm.sample(
@@ -714,6 +706,7 @@ class BaseModel(ABC):
                     compute_convergence_checks=False,
                     random_seed=self.seed,
                     nuts_sampler=nuts_sampler,
+                    nuts_sampler_kwargs=nuts_sampler_kwargs,
                     **nuts_kwargs,
                     **kwargs,
                 )
@@ -741,9 +734,6 @@ class BaseModel(ABC):
 
         # validate
         assert self._validate()
-
-        # reset convergence checks
-        self.reset_results()
 
         with self.model:
             self.trace = pm.sample_smc(
