@@ -654,7 +654,8 @@ class BaseModel(ABC):
             mean = self.fit_mean[-1]
             n = len(cov)
             potential = quadpotential.QuadPotentialDiagAdapt(n, mean, cov, 50)
-            step = pm.NUTS(potential=potential, **nuts_kwargs)
+            with self.model:
+                step = pm.NUTS(potential=potential, **nuts_kwargs)
 
             # Filter deterministics from initial_points
             initial_points = [
