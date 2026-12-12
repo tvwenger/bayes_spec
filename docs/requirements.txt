@@ -3,9 +3,9 @@ nbsphinx
 numpy
 pymc>=6,<7
 pytensor
-nutpie>=0.16.10
+nutpie
 numba
-arviz>=1.1,<2
+arviz
 xarray
 matplotlib
 scipy
@@ -13,6 +13,6 @@ scikit-learn
 graphviz
 jaxlib
 jax
-blackjax>=1.5,<1.6
+blackjax
 numpyro
 fastprogress
