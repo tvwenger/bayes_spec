@@ -39,7 +39,7 @@ Read below to get started, and check out the tutorials and guides here: https://
 
 Install with `pip` in a `conda` virtual environment:
 ```
-mamba env create -n bayes_spec "python>=3.12" "pymc>=6" "rust>=1.89" c-compiler cxx-compiler clang libclang cmake pip
+mamba env create -n bayes_spec "python==3.14" "pymc>=6" "rust>=1.89" pip
 mamba activate bayes_spec
 pip install "nutpie @ git+https://github.com/tvwenger/nutpie.git@ae0b842da4d3aee8b840b76c30a722688a096e17"
 pip install bayes_spec

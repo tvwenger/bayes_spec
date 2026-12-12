@@ -196,3 +196,7 @@ def test_gauss_model_prior_shape():
         model.add_priors(prior_baseline_coeffs=0.0)
     with pytest.raises(ValueError):
         model.add_priors(prior_baseline_coeffs={"observation": [1.0, 2.0, 3.0]})
+
+
+def test_gauss_model_pymc():
+    _MODEL.sample(nuts_sampler="pymc", tune=100, draws=100)

@@ -169,7 +169,7 @@ def plot_pair(
         visuals["scatter"] = False
         visuals["contourf"] = {"cmap": "Grays"}
         visuals["contour"] = {"color": "k"}
-    else:
+    else:  # pragma: no cover
         raise ValueError(f"kind must be 'scatter' or 'kde', not {kind}")
     combine_dims = [] if combine_dims is None else list(combine_dims)
 
@@ -263,13 +263,3 @@ def _plot_reference(da_x, da_y, target):
     x = da_x.values.ravel()
     y = da_y.transpose(*da_x.dims).values.ravel()
     target.plot(x, y, "ro", markersize=10, markeredgecolor="k")
-
-
-def _plot_diagonal(da, target):
-    """Set axis limits from the central 99% of the samples (shared across the
-    row and column), and hide the empty diagonal panel."""
-    low, high = np.nanquantile(da.values, [0.005, 0.995])
-    pad = 0.05 * (high - low)
-    target.set_xlim(low - pad, high + pad)
-    target.set_ylim(low - pad, high + pad)
-    target.set_axis_off()

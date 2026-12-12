@@ -13,7 +13,7 @@ import arviz as az
 from matplotlib.axes import Axes
 
 from bayes_spec import SpecData
-from bayes_spec.plots import plot_predictive, plot_pair, plot_traces
+from bayes_spec.plots import plot_predictive, plot_pair, plot_traces, plot_ranks
 from bayes_spec.models import GaussModel
 
 _RNG = np.random.RandomState(seed=1234)
@@ -67,6 +67,21 @@ def test_plots():
         az.PlotMatrix,
     )
     assert isinstance(
+        plot_pair(
+            model.trace.solution_0,
+            model.cloud_deterministics,
+            combine_dims=["cloud"],
+            labeller=model.labeller,
+            kind="scatter",
+            reference_values={"fwhm": [25.0], "velocity": 10.0},
+        ),
+        az.PlotMatrix,
+    )
+    assert isinstance(
         plot_traces(model.trace.solution_0, model.cloud_deterministics),
+        az.PlotCollection,
+    )
+    assert isinstance(
+        plot_ranks(model.trace.solution_0, model.cloud_deterministics),
         az.PlotCollection,
     )

@@ -10,7 +10,7 @@ Installation
 ============
 .. code-block::
     
-    conda create --name bayes_spec -c conda-forge "python>=3.12" "pymc>=6" "rust>=1.89" c-compiler cxx-compiler clang libclang cmake pip
+    conda create --name bayes_spec -c conda-forge "python=3.14" "pymc>=6" "rust>=1.89" pip
     conda activate bayes_spec
     pip install "nutpie @ git+https://github.com/tvwenger/nutpie.git@ae0b842da4d3aee8b840b76c30a722688a096e17"
     pip install bayes_spec
@@ -31,7 +31,6 @@ Installation
    :caption: Tutorials:
 
    notebooks/basic_tutorial
-   notebooks/basic_tutorial_noise
    notebooks/optimization
    notebooks/other_samplers
 

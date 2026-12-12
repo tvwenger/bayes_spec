@@ -3,6 +3,7 @@ channels:
   - conda-forge
   - nodefaults
 dependencies:
+  - python=3.14
   - ipython
   - jupyter
   - ipykernel
@@ -29,9 +30,4 @@ dependencies:
   - fastprogress
   # nutpie is built from source (see requirements-dev.txt), which needs:
   - rust>=1.89
-  - c-compiler
-  - cxx-compiler
-  - clang
-  - libclang
-  - cmake
   - pip
