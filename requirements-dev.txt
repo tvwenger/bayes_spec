@@ -1,5 +1,5 @@
 # bayes_spec uses nutpie features that are not yet released (e.g., with_init_point_fn),
-# so nutpie is built from source. Building it requires Rust >= 1.89, clang/libclang, cmake,
-# and a C compiler (see environment.yml). Install this file before bayes_spec.
+# so nutpie is built from source. Building it requires Rust >= 1.89 (included in environment.yml),
+# a C/C++ compiler, clang/libclang, and cmake (see README). Install this file before bayes_spec.
 # Once nutpie >= 0.17 is on PyPI, remove this file and require nutpie>=0.17 in requirements.txt.
 nutpie @ git+https://github.com/tvwenger/nutpie.git@ae0b842da4d3aee8b840b76c30a722688a096e17

@@ -1,5 +1,5 @@
 """
-test_gauss_models.py - Unit tests for GaussLine models and
+test_gauss_models.py - Unit tests for GaussModel and
 bayes_spec sampling functions
 
 Copyright(C) 2024 by
@@ -70,6 +70,21 @@ def test_gauss_model_nan():
     )
     model.add_likelihood()
     model._validate()
+
+
+def test_gauss_model_ripples_sample():
+    # Sample single-component model with ripples
+    model = GaussModel(
+        _DATA, 1, baseline_degree=0, seed=1234, ripples=True, verbose=True
+    )
+    model.add_priors(
+        prior_ripple_amplitude=1.0,
+        prior_ripple_wavenumber=[1.0, 10.0],
+    )
+    model.add_likelihood()
+    model.sample(init="auto", tune=100, draws=100, chains=2, cores=2)
+    model.solve()
+    assert "ripple_observation_weight" in model.trace.posterior
 
 
 def test_gauss_model_vi():
@@ -147,6 +162,7 @@ def test_gauss_model_sample_auto_nuts_kwargs():
     # NUTS arguments are passed via pm.sample(nuts={...}) in pymc >= 6
     _MODEL.sample(
         init="auto",
+        nuts_sampler="pymc",
         tune=100,
         draws=100,
         chains=2,

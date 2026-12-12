@@ -1,6 +1,6 @@
 """
-test_gauss_models.py - Unit tests for GaussLine models and
-bayes_spec sampling functions
+test_plots.py - Unit tests for bayes_spec plotting
+functions
 
 Copyright(C) 2024 by
 Trey V. Wenger; tvwenger@gmail.com

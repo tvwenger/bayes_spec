@@ -46,7 +46,6 @@ def plot_traces(posterior: xr.DataTree, var_names: list[str]) -> az.PlotCollecti
                 labeller=BaseLabeller(),
                 ignore_aes=pc.aes_set,
             )
-            pc.viz["figure"].item().canvas.draw()
     return pc
 
 
@@ -84,7 +83,6 @@ def plot_ranks(posterior: xr.DataTree, var_names: list[str]) -> az.PlotCollectio
                 labeller=BaseLabeller(),
                 ignore_aes=pc.aes_set,
             )
-            pc.viz["figure"].item().canvas.draw()
     return pc
 
 

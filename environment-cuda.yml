@@ -2,7 +2,9 @@ name: bayes_spec-dev
 channels:
   - conda-forge
   - nvidia
+  - nodefaults
 dependencies:
+  - python=3.14
   - ipython
   - jupyter
   - ipykernel
@@ -22,7 +24,7 @@ dependencies:
   - scikit-learn
   - graphviz
   - nvidia::cuda-toolkit
-  - jaxlib[cuda]
+  - jaxlib=*=cuda*
   - jax
   - blackjax>=1.5,<1.6
   - numpyro

@@ -75,11 +75,14 @@ class GaussModel(BaseModel):
         :param prior_baseline_coeffs: Width of normal prior distribution on the normalized baseline polynomial
             coefficients. If None, use `[1.0]*(baseline_degree+1)`, defaults to None
         :type prior_baseline_coeff: float, optional
-        :param prior_ripple_amplitude: Width of half-normal prior distribution on the normalized ripple amplitude.
-            If None, use `1.0`, defaults to None
+        :param prior_ripple_amplitude: Width of the prior distribution on the normalized ripple amplitude. The cosine
+            and sine components of the ripple each have a normal prior with width `prior_ripple_amplitude/sqrt(2)`,
+            so the amplitude has a Rayleigh prior distribution. Only used if `ripples=True`. If None, use `1.0`,
+            defaults to None
         :type prior_ripple_amplitude: float, optional
-        :param prior_ripple_wavenumber: Lower and upper bounds of prior distribution on the normalized ripple wavenumber.
-            Keys are dataset names and values are lists of length 2. If None, use `[1.0, 10.0]` for each dataset, defaults to None
+        :param prior_ripple_wavenumber: Lower and upper bounds of the prior distribution on the ripple wavenumber, where
+            wavenumber ~ prior_ripple_wavenumber[0] + (prior_ripple_wavenumber[1]-prior_ripple_wavenumber[0])*Beta(alpha=2, beta=2).
+            Only used if `ripples=True`. If None, use `[1.0, 10.0]`, defaults to None
         :type prior_ripple_wavenumber: Iterable[float], optional
         :param ordered: If True, assume ordered velocities, defaults to False
         :type ordered: bool

@@ -361,16 +361,19 @@ class BaseModel(ABC):
         The polynomial baseline is evaluated on the normalized data like:
         `baseline_norm = sum_i(coeff[i]/(i+1)**i * spectral_norm**i)`
         The sinusoidal baseline is evaluated on the normalized data like:
-        `ripple_norm = amplitude * sin(spectral_norm*wavenumber + phase)`
+        `ripple_norm = amplitude * sin(pi*spectral_norm*wavenumber + phase)`
 
         :param prior_baseline_coeffs: Width of normal prior distribution on the normalized baseline polynomial
             coefficients. Keys are dataset names and values are lists of length `baseline_degree+1`. If None,
             use `[1.0]*(baseline_degree+1)` for each dataset, defaults to None
         :type prior_baseline_coeffs: Optional[dict[str, list[float]]], optional
-        :param prior_ripple_amplitude: Width of half-normal prior distribution on the normalized ripple amplitude.
-            Keys are dataset names and values are floats. If None, use `1.0` for each dataset, defaults to None
+        :param prior_ripple_amplitude: Width of the prior distribution on the normalized ripple amplitude. The cosine
+            and sine components of the ripple each have a normal prior with width `prior_ripple_amplitude/sqrt(2)`,
+            so the amplitude has a Rayleigh prior distribution. Keys are dataset names and values are floats.
+            If None, use `1.0` for each dataset, defaults to None
         :type prior_ripple_amplitude: Optional[dict[str, float]], optional
-        :param prior_ripple_wavenumber: Lower and upper bounds of prior distribution on the normalized ripple wavenumber.
+        :param prior_ripple_wavenumber: Lower and upper bounds of the prior distribution on the ripple wavenumber, where
+            wavenumber ~ prior_ripple_wavenumber[0] + (prior_ripple_wavenumber[1]-prior_ripple_wavenumber[0])*Beta(alpha=2, beta=2).
             Keys are dataset names and values are lists of length 2. If None, use `[1.0, 10.0]` for each dataset, defaults to None
         :type prior_ripple_wavenumber: Optional[dict[str, list[float]]], optional
         """
@@ -732,7 +735,7 @@ class BaseModel(ABC):
             # divergences
             num_divergences = self.trace.sample_stats.diverging.data.sum()
             if num_divergences > 0:  # pragma: no cover
-                print(f"There were {num_divergences} divergences in converged chains.")
+                print(f"There were {num_divergences} divergences.")
 
     def sample_smc(
         self,

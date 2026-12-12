@@ -39,7 +39,7 @@ We must also decide how our data will be named and accessed within the model. We
 Model Structure
 ---------------
 
-All ``bayes_spec`` models are implemented as ``python`` classes that extend the ``BaseModel`` provided by ``bayes_spec``. Models can also extend existing models (e.g., ``GaussLineNoise`` extends ``GaussLine`` to provide additional functionality). In either case, the basic format of a model is the following:
+All ``bayes_spec`` models are implemented as ``python`` classes that extend the ``BaseModel`` provided by ``bayes_spec``. Models can also extend existing models (e.g., a new model could extend ``GaussModel`` to provide additional functionality). In either case, the basic format of a model is the following:
 
 .. code-block:: python
 
@@ -131,9 +131,9 @@ Here we choose the following prior distributions for the free parameters:
 
 * ``fwhm``: Gamma distribution with ``alpha=2.0`` is a good choice because it has zero probability density for negative values
 
-* ``velocity``: Normal distribution
+* ``velocity``: Beta distribution with ``alpha=2.0`` and ``beta=2.0``, scaled to lie between a lower and upper bound, is a good choice because it confines the line-center velocities to the range where we expect emission
 
-Each of these are "centered" distributions, meaning that changing the *scale* of the distribution is as easy as multiplying samples from those distributions by some scale factor. We can thus define normalized versions of these distributions with a unit scale factor and then alter these normalized distributions into our actual parameter prior distributions.
+Changing the *scale* of a Gamma distribution is as easy as multiplying samples from that distribution by some scale factor, and the Beta distribution lies between zero and one, so it is easily shifted and scaled to any range. We can thus define normalized versions of these distributions with a unit scale and then transform these normalized distributions into our actual parameter prior distributions.
 
 Creating prior distributions follows the usual ``pymc`` syntax. Notably, any new distributions must be added within a ``with self.model`` block. See `the pymc documentation <https://www.pymc.io/projects/docs/en/stable/api/distributions.html>`_ for more information about the available distributions.
 
@@ -146,7 +146,7 @@ Internally, ``bayes_spec`` models the baseline structure using polynomial functi
     def add_priors(self,
         prior_line_area = 100.0,
         prior_fwhm = 25.0,
-        prior_velocity = [0.0, 25.0],
+        prior_velocity = [-25.0, 25.0],
         prior_baseline_coeffs = None,
     ):
         """Add priors to the model"""
@@ -164,9 +164,13 @@ Internally, ``bayes_spec`` models the baseline structure using polynomial functi
             fwhm_norm = pm.Gamma("fwhm_norm", alpha=2.0, beta=1.0, dims="cloud")
             fwhm = pm.Deterministic("fwhm", prior_fwhm * fwhm_norm, dims="cloud")
 
-            # Center velocity
-            velocity_norm = pm.Normal("velocity_norm", mu=0.0, sigma=1.0, dims="cloud")
-            _ = pm.Deterministic("velocity", prior_velocity[0] + prior_velocity[1] * velocity_norm, dims="cloud")
+            # Center velocity, between prior_velocity[0] and prior_velocity[1]
+            velocity_norm = pm.Beta("velocity_norm", alpha=2.0, beta=2.0, dims="cloud")
+            _ = pm.Deterministic(
+                "velocity",
+                prior_velocity[0] + (prior_velocity[1] - prior_velocity[0]) * velocity_norm,
+                dims="cloud",
+            )
 
             # Amplitude
             _ = pm.Deterministic("amplitude", line_area / fwhm / np.sqrt(np.pi / (4.0 * np.log(2.0))), dims="cloud")
@@ -192,28 +196,28 @@ The ``add_likelihood()`` function then calculates the model-predicted spectra. W
 
 .. code-block:: python
 
-        def add_likelihood(self):
+    def add_likelihood(self):
         """Add likelihood to the model. Data key must be "observation"."""
-            # Predict emission, summed over cloud components
-            predicted_line = gaussian(
-                self.data["observation"].spectral[:, None],
-                self.model["amplitude"],
-                self.model["velocity"],
-                self.model["fwhm"],
-            ).sum(axis=1)
+        # Predict emission, summed over cloud components
+        predicted_line = gaussian(
+            self.data["observation"].spectral[:, None],
+            self.model["amplitude"],
+            self.model["velocity"],
+            self.model["fwhm"],
+        ).sum(axis=1)
 
-            # Baseline model
-            baseline_models = self.predict_baseline()
-            predicted = predicted_line + baseline_models["observation"]
+        # Baseline model
+        baseline_models, _ = self.predict_baseline()
+        predicted = predicted_line + baseline_models["observation"]
 
-            with self.model:
-                # Evaluate likelihood
-                _ = pm.Normal(
-                    "observation",
-                    mu=predicted,
-                    sigma=self.data["observation"].noise,
-                    observed=self.data["observation"].brightness,
-                )
+        with self.model:
+            # Evaluate likelihood
+            _ = pm.Normal(
+                "observation",
+                mu=predicted,
+                sigma=self.data["observation"].noise,
+                observed=self.data["observation"].brightness,
+            )
 
 Complete Model
 --------------
@@ -222,6 +226,7 @@ Here is our complete example model.
 
 .. code-block:: python
 
+    import numpy as np
     import pymc as pm
     import pytensor.tensor as pt
     from bayes_spec import BaseModel
@@ -252,7 +257,7 @@ Here is our complete example model.
         def add_priors(self,
             prior_line_area = 100.0,
             prior_fwhm = 25.0,
-            prior_velocity = [0.0, 25.0],
+            prior_velocity = [-25.0, 25.0],
             prior_baseline_coeffs = None,
         ):
             """Add priors to the model"""
@@ -270,15 +275,19 @@ Here is our complete example model.
                 fwhm_norm = pm.Gamma("fwhm_norm", alpha=2.0, beta=1.0, dims="cloud")
                 fwhm = pm.Deterministic("fwhm", prior_fwhm * fwhm_norm, dims="cloud")
 
-                # Center velocity
-                velocity_norm = pm.Normal("velocity_norm", mu=0.0, sigma=1.0, dims="cloud")
-                _ = pm.Deterministic("velocity", prior_velocity[0] + prior_velocity[1] * velocity_norm, dims="cloud")
+                # Center velocity, between prior_velocity[0] and prior_velocity[1]
+                velocity_norm = pm.Beta("velocity_norm", alpha=2.0, beta=2.0, dims="cloud")
+                _ = pm.Deterministic(
+                    "velocity",
+                    prior_velocity[0] + (prior_velocity[1] - prior_velocity[0]) * velocity_norm,
+                    dims="cloud",
+                )
 
                 # Amplitude
                 _ = pm.Deterministic("amplitude", line_area / fwhm / np.sqrt(np.pi / (4.0 * np.log(2.0))), dims="cloud")
 
         def add_likelihood(self):
-        """Add likelihood to the model. Data key must be "observation"."""
+            """Add likelihood to the model. Data key must be "observation"."""
             # Predict emission, summed over cloud components
             predicted_line = gaussian(
                 self.data["observation"].spectral[:, None],
@@ -288,7 +297,7 @@ Here is our complete example model.
             ).sum(axis=1)
 
             # Baseline model
-            baseline_models = self.predict_baseline()
+            baseline_models, _ = self.predict_baseline()
             predicted = predicted_line + baseline_models["observation"]
 
             with self.model:
