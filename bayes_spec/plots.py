@@ -9,6 +9,8 @@ This code is licensed under MIT license (see LICENSE for details)
 from typing import Optional, Iterable
 
 import arviz as az
+from arviz_plots.visuals import labelled_x
+from arviz_base.labels import BaseLabeller
 
 from matplotlib.axes import Axes
 import matplotlib.pyplot as plt
@@ -28,10 +30,61 @@ def plot_traces(posterior: xr.DataTree, var_names: list[str]) -> az.PlotCollecti
     :return: ArviZ plot collection
     :rtype: az.PlotCollection
     """
-    with az.rc_context(rc={"plot.max_subplots": None}):
-        pc = az.plot_trace_dist(
-            posterior, var_names=var_names, group=posterior.name
-        )
+    with plt.rc_context({"figure.constrained_layout.use": True}):
+        with az.rc_context(rc={"plot.max_subplots": None}):
+            pc = az.plot_trace_dist(
+                posterior,
+                var_names=var_names,
+                group=posterior.name,
+                visuals={"label": False},
+            )
+            pc.map(
+                labelled_x,
+                "xlabel_dist",
+                coords={"column": "dist"},
+                subset_info=True,
+                labeller=BaseLabeller(),
+                ignore_aes=pc.aes_set,
+            )
+            pc.viz["figure"].item().canvas.draw()
+    return pc
+
+
+def plot_ranks(posterior: xr.DataTree, var_names: list[str]) -> az.PlotCollection:
+    """Helper function to generate rank plots of posterior samples
+
+    :param posterior: Posterior samples (e.g., `model.trace.solution_0`)
+    :type posterior: xr.DataTree
+    :param var_names: Parameters to plot
+    :type var_names: list[str]
+    :return: ArviZ plot collection
+    :rtype: az.PlotCollection
+    """
+    with plt.rc_context(
+        {
+            "figure.constrained_layout.use": True,
+            "text.usetex": False,
+        }
+    ):
+        with az.rc_context(rc={"plot.max_subplots": None}):
+            pc = az.plot_rank_dist(
+                posterior.to_dataset().assign_coords(
+                    chain=np.arange(posterior.sizes["chain"])
+                ),
+                var_names=var_names,
+                group=posterior.name,
+                visuals={"label": False},
+                compact=False,
+            )
+            pc.map(
+                labelled_x,
+                "xlabel_dist",
+                coords={"column": "dist"},
+                subset_info=True,
+                labeller=BaseLabeller(),
+                ignore_aes=pc.aes_set,
+            )
+            pc.viz["figure"].item().canvas.draw()
     return pc
 
 
@@ -109,7 +162,7 @@ def plot_pair(
     :return: ArviZ plot matrix
     :rtype: az.PlotMatrix
     """
-    visuals = {"dist": {"color": "k"}}
+    visuals = {"dist": {"color": "k"}, "label": False}
     if kind == "scatter":
         visuals["scatter"] = {"color": "k", "alpha": 0.1, "marker": "."}
     elif kind == "kde":
@@ -120,17 +173,58 @@ def plot_pair(
         raise ValueError(f"kind must be 'scatter' or 'kde', not {kind}")
     combine_dims = [] if combine_dims is None else list(combine_dims)
 
-    with az.rc_context(rc={"plot.max_subplots": None}):
-        pc = az.plot_pair(
-            trace,
-            var_names=var_names,
-            group=trace.name,
-            sample_dims=["chain", "draw"] + combine_dims,
-            labeller=labeller,
-            levels=[0.3, 0.6, 0.9],  # 30%, 60%, and 90% contours
-            visuals=visuals,
-            **kwargs,
-        )
+    size = int(1.5 * (len(var_names) + 1))
+    if not combine_dims and "cloud" in trace.dims:  # pragma: no cover
+        size = int(1.5 * (len(var_names) * len(trace.cloud) + 1))
+    textsize = int(np.sqrt(size)) + 8
+
+    with plt.rc_context(
+        {
+            "figure.constrained_layout.use": True,
+            "axes.grid": False,
+            "axes.xmargin": 0,
+            "axes.ymargin": 0,
+            "font.size": textsize,
+            "xtick.labelsize": textsize,
+            "ytick.labelsize": textsize,
+        }
+    ):
+        with az.rc_context(rc={"plot.max_subplots": None}):
+            pc = az.plot_pair(
+                trace,
+                var_names=var_names,
+                group=trace.name,
+                sample_dims=["chain", "draw"] + combine_dims,
+                labeller=labeller,
+                levels=[0.3, 0.6, 0.9],  # 30%, 60%, and 90% contours
+                visuals=visuals,
+                marginal=False,
+                figure_kwargs={"figsize": (size, size)},
+                **kwargs,
+            )
+
+    # hide the empty diagonal panels
+    pc.map(
+        lambda da, target: target.set_axis_off(),
+        ignore_aes=pc.aes_set,
+        store_artist=False,
+    )
+    # collapse the top row and right column, which only hold diagonal panels
+    fig = pc.get_viz("figure")
+    gridspec = fig.axes[0].get_subplotspec().get_gridspec()
+    n = gridspec.nrows
+    gridspec.set_height_ratios([0.001] + [1] * (n - 1))
+    gridspec.set_width_ratios([1] * (n - 1) + [0.001])
+
+    # axis labels on the bottom row and left column
+    pc.map_triangle(
+        _label_axes,
+        triangle="lower",
+        subset_info=True,
+        labeller=az.labels.BaseLabeller() if labeller is None else labeller,
+        ignore_aes=pc.aes_set,
+        store_artist=False,
+    )
 
     # reference values with the same shape as the samples, in var_names order
     refs = xr.Dataset(
@@ -152,6 +246,15 @@ def plot_pair(
     return pc
 
 
+def _label_axes(
+    da_x, da_y, target, var_name_x, sel_x, isel_x, var_name_y, sel_y, isel_y, labeller
+):
+    """Label both axes, then keep only the labels on the outer edge of the grid."""
+    target.set_xlabel(labeller.make_label_flat(var_name_x, sel_x, isel_x))
+    target.set_ylabel(labeller.make_label_flat(var_name_y, sel_y, isel_y))
+    target.label_outer()
+
+
 def _plot_reference(da_x, da_y, target):
     """Plot reference values on a pair plot panel."""
     da_x, da_y = xr.broadcast(
@@ -159,4 +262,14 @@ def _plot_reference(da_x, da_y, target):
     )
     x = da_x.values.ravel()
     y = da_y.transpose(*da_x.dims).values.ravel()
-    target.plot(x, y, "ro", markersize=10)
+    target.plot(x, y, "ro", markersize=10, markeredgecolor="k")
+
+
+def _plot_diagonal(da, target):
+    """Set axis limits from the central 99% of the samples (shared across the
+    row and column), and hide the empty diagonal panel."""
+    low, high = np.nanquantile(da.values, [0.005, 0.995])
+    pad = 0.05 * (high - low)
+    target.set_xlim(low - pad, high + pad)
+    target.set_ylim(low - pad, high + pad)
+    target.set_axis_off()

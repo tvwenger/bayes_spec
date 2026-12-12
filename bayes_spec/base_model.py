@@ -602,7 +602,7 @@ class BaseModel(ABC):
         init: str = "custom",
         n_init: int = 20_000,
         init_kwargs: Optional[dict] = None,
-        nuts_sampler: Optional[str] = "pymc",
+        nuts_sampler: Optional[str] = "nutpie",
         chains: int = 4,
         nuts_kwargs: Optional[dict] = None,
         nutpie_kwargs: Optional[dict] = None,
@@ -618,7 +618,7 @@ class BaseModel(ABC):
         :type n_init: int, optional
         :param init_kwargs: Keyword arguments passed to :func:`fit`, defaults to None
         :type init_kwargs: Optional[dict], optional
-        :param nuts_sampler: NUTS sampler, one of "pymc", "nutpie", "numpyro", or "blackjax", defaults to "pymc"
+        :param nuts_sampler: NUTS sampler, one of "pymc", "nutpie", "numpyro", or "blackjax", defaults to "nutpie"
         :type nuts_sampler: Optional[str], optional
         :param chains: Number of independent Markov chains, defaults to 4
         :type chains: int, optional
@@ -649,10 +649,9 @@ class BaseModel(ABC):
         initial_points = None
         step = None
         if init == "custom":
-            if self.approx is None:
-                # we only need the approximation, so skip the log-likelihood
-                fit_kwargs = {"compute_log_likelihood": False, **init_kwargs}
-                self.fit(n=n_init, draws=chains, **fit_kwargs)
+            # we only need the approximation, so skip the log-likelihood
+            fit_kwargs = {"compute_log_likelihood": False, **init_kwargs}
+            self.fit(n=n_init, draws=chains, **fit_kwargs)
 
             # Initialize the NUTS mass matrix from the VI approximation
             if nuts_sampler == "pymc":
@@ -682,12 +681,11 @@ class BaseModel(ABC):
 
         if nuts_sampler == "nutpie":
             compile_kwargs = dict(nutpie_kwargs)
-            if initial_points is not None:
-                # nutpie takes a single initial point (strategy) for all chains.
-                # Start from the first VI draw without jitter.
-                compile_kwargs.setdefault("initial_points", initial_points[0])
-                compile_kwargs.setdefault("jitter_rvs", set())
             compiled = nutpie.compile_pymc_model(frozen_model, **compile_kwargs)
+            if initial_points is not None:
+                compiled = compiled.with_init_point_fn(
+                    lambda model, rng, c: initial_points[c]
+                )
             self.trace = nutpie.sample(
                 compiled,
                 chains=chains,

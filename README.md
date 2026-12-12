@@ -27,7 +27,6 @@ Read below to get started, and check out the tutorials and guides here: https://
   - [Optimization](#optimization)
 - [Models](#models)
   - [`bayes_spec.models.GaussModel`](#bayes_specmodelsgaussmodel)
-  - [`bayes_spec.models.GaussNoiseModel`](#bayes_specmodelsgaussnoisemodel)
   - [`ordered_velocity`](#ordered_velocity)
 - [Syntax \& Examples](#syntax--examples)
 - [Feedback, Issues, and Contributing](#feedback-issues-and-contributing)
@@ -45,7 +44,7 @@ conda activate bayes_spec
 pip install bayes_spec
 ```
 
-`bayes_spec` requires Python 3.12 or later, `pymc` version 6 or later, and `arviz` version 1.1 or later. Posterior samples (e.g., `model.trace`) are [`xarray.DataTree`](https://docs.xarray.dev/en/stable/user-guide/hierarchical-data.html) objects. If you need the older `pymc` 5 / `arviz` 0.x stack, install `bayes_spec<=1.9.4`.
+`bayes_spec` requires Python 3.12 or later, `pymc` version 6 or later, and `arviz` version 1.1 or later. Posterior samples (e.g., `model.trace`) are [`xarray.DataTree`](https://docs.xarray.dev/en/stable/user-guide/hierarchical-data.html) objects. If you need the older `pymc` 5 / `arviz` 0.x stack, install `bayes_spec<2`.
 
 ## Development Installation
 
@@ -225,16 +224,6 @@ It is also possible that the model solution is degenerate, the posterior distrib
 | `velocity`                    | Center velocity                             | `km s-1`   | $V_{\rm LSR, H} \sim {\rm Normal}(\mu=p_0, \sigma=p_1)$          | `[0.0, 25.0]`                 |
 | `baseline_coeffs`             | Normalized polynomial baseline coefficients | ``         | $\beta_i \sim {\rm Normal}(\mu=0.0, \sigma=p_i)$                 | `[1.0]*(baseline_degree + 1)` |
 
-## `bayes_spec.models.GaussNoiseModel`
-
-`GaussNoiseModel` extends `GaussModel` to add an additional free parameter: the spectral rms noise. The `SpecData` key must be `"observation"`.
-
-![gauss noise model](https://bayes-spec.readthedocs.io/en/stable/_images/notebooks_basic_tutorial_noise_9_0.svg)
-
-| Hyper Parameter<br>`variable` | Parameter          | Units | Prior, where<br>($p_0, p_1, \dots$) = `prior_{variable}` | Default<br>`prior_{variable}` |
-| :---------------------------- | :----------------- | :---- | :------------------------------------------------------- | :---------------------------- |
-| `rms`                         | Spectral rms noise | `K`   | ${\rm rms} \sim {\rm HalfNormal}(\sigma=p)$              | `1.0`                         |
-
 ## `ordered_velocity`
 
 An additional parameter to `set_priors` for these models is `ordered_velocity`. By default, this parameter is `False`, in which case the order of the clouds is arbitrary. Sampling from these models can be challenging due to the labeling degeneracy: if the order of clouds does not matter (i.e., the emission is optically thin), then each Markov chain could decide on a different, equally-valid order of clouds.
@@ -259,6 +248,6 @@ Anyone is welcome to contribute to the development of `bayes_spec` via [GitHub](
 
 # License and Copyright
 
-Copyright(C) 2024 by
+Copyright(C) 2024-2026 by
 Trey V. Wenger; tvwenger@gmail.com
 This code is licensed under MIT license (see LICENSE for details)

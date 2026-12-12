@@ -14,9 +14,9 @@ dependencies:
   - pytest-cov
   - pymc>=6,<7
   - pytensor
-  - nutpie>=0.16.10
+  - nutpie
   - numba
-  - arviz>=1.1,<2
+  - arviz
   - xarray
   - matplotlib
   - scipy
@@ -25,6 +25,7 @@ dependencies:
   - nvidia::cuda-toolkit
   - jaxlib[cuda]
   - jax
-  - blackjax>=1.5,<1.6
+  - blackjax
   - numpyro
+  - fastprogress
   - pip
