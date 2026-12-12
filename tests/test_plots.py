@@ -1,6 +1,6 @@
 """
-test_gauss_models.py - Unit tests for GaussLine models and
-bayes_spec sampling functions
+test_plots.py - Unit tests for bayes_spec plotting
+functions
 
 Copyright(C) 2024 by
 Trey V. Wenger; tvwenger@gmail.com
@@ -8,11 +8,12 @@ This code is licensed under MIT license (see LICENSE for details)
 """
 
 import numpy as np
+import arviz as az
 
 from matplotlib.axes import Axes
 
 from bayes_spec import SpecData
-from bayes_spec.plots import plot_predictive, plot_pair, plot_traces
+from bayes_spec.plots import plot_predictive, plot_pair, plot_traces, plot_ranks
 from bayes_spec.models import GaussModel
 
 _RNG = np.random.RandomState(seed=1234)
@@ -60,9 +61,27 @@ def test_plots():
             model.cloud_deterministics,
             combine_dims=["cloud"],
             labeller=model.labeller,
-        ).ravel()[0],
-        Axes,
+            kind="kde",
+            reference_values={"fwhm": [25.0], "velocity": 10.0},
+        ),
+        az.PlotMatrix,
     )
     assert isinstance(
-        plot_traces(model.trace.solution_0, model.cloud_deterministics).ravel()[0], Axes
+        plot_pair(
+            model.trace.solution_0,
+            model.cloud_deterministics,
+            combine_dims=["cloud"],
+            labeller=model.labeller,
+            kind="scatter",
+            reference_values={"fwhm": [25.0], "velocity": 10.0},
+        ),
+        az.PlotMatrix,
+    )
+    assert isinstance(
+        plot_traces(model.trace.solution_0, model.cloud_deterministics),
+        az.PlotCollection,
+    )
+    assert isinstance(
+        plot_ranks(model.trace.solution_0, model.cloud_deterministics),
+        az.PlotCollection,
     )

@@ -7,30 +7,50 @@ on:
     paths:
       - "bayes_spec/**"
       - "tests/**"
+      - "requirements.txt"
+      - "requirements-dev.txt"
+      - "pyproject.toml"
       - ".github/workflows/tests.yml"
 
 jobs:
   build:
-    name: Run Tests
+    name: Run Tests (Python ${{ matrix.python-version }})
     runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        # oldest and newest Python versions supported by pymc 6
+        python-version: ["3.12", "3.14"]
     steps:
       - uses: actions/checkout@v4
       - name: Set up Python
-        uses: actions/setup-python@v4
+        uses: actions/setup-python@v5
         with:
-          python-version: "3.14"
-      - name: Setup Graphviz
+          python-version: ${{ matrix.python-version }}
+          # Caches the nutpie wheel built from the pinned commit in requirements-dev.txt,
+          # so later runs skip the Rust build until a requirements file changes.
+          cache: pip
+          cache-dependency-path: |
+            requirements.txt
+            requirements-dev.txt
+      - name: Set up Rust
+        uses: dtolnay/rust-toolchain@stable
+      - name: Install system dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install -y graphviz graphviz-tools
+          # graphviz-tools provides unflatten; clang, libclang-dev, and cmake are needed to build nutpie
+          sudo apt-get install -y graphviz graphviz-tools clang libclang-dev cmake
       - name: Install dependencies
         run: |
           python -m pip install --upgrade pip pytest pytest-cov
-          if [ -f requirements.txt ]; then pip install -r requirements.txt; fi
+          # Install nutpie from source first, so that "nutpie" in requirements.txt is already satisfied
+          pip install -r requirements-dev.txt
+          pip install -r requirements.txt
       - name: Test with pytest
         run: |
           python -m pytest --cov=bayes_spec/
       - name: Upload results to Codecov
+        if: matrix.python-version == '3.14'
         uses: codecov/codecov-action@v4
         with:
           token: ${{ secrets.CODECOV_TOKEN }}

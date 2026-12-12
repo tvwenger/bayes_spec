@@ -6,47 +6,96 @@ Trey V. Wenger; tvwenger@gmail.com
 This code is licensed under MIT license (see LICENSE for details)
 """
 
-import warnings
 from typing import Optional, Iterable
 
 import arviz as az
-import arviz.labels as azl
+from arviz_plots.visuals import labelled_x
+from arviz_base.labels import BaseLabeller
 
 from matplotlib.axes import Axes
 import matplotlib.pyplot as plt
 import numpy as np
+import xarray as xr
 
 from bayes_spec import SpecData
 
 
-def plot_traces(posterior: az.InferenceData, var_names: list[str]) -> Iterable[Axes]:
+def plot_traces(posterior: xr.DataTree, var_names: list[str]) -> az.PlotCollection:
     """Helper function to generate trace plots of posterior samples
 
-    :param posterior: Posterior samples
-    :type posterior: az.InferenceData
+    :param posterior: Posterior samples (e.g., `model.trace.solution_0`)
+    :type posterior: xr.DataTree
     :param var_names: Parameters to plot
     :type var_names: list[str]
-    :return: `matplotlib` `Axes`
-    :rtype: Axes
+    :return: ArviZ plot collection
+    :rtype: az.PlotCollection
     """
-    with az.rc_context(rc={"plot.max_subplots": None}):
-        axes = az.plot_trace(
-            posterior,
-            var_names=var_names,
-        )
-    return axes
+    with plt.rc_context({"figure.constrained_layout.use": True}):
+        with az.rc_context(rc={"plot.max_subplots": None}):
+            pc = az.plot_trace_dist(
+                posterior,
+                var_names=var_names,
+                group=posterior.name,
+                visuals={"label": False},
+            )
+            pc.map(
+                labelled_x,
+                "xlabel_dist",
+                coords={"column": "dist"},
+                subset_info=True,
+                labeller=BaseLabeller(),
+                ignore_aes=pc.aes_set,
+            )
+    return pc
+
+
+def plot_ranks(posterior: xr.DataTree, var_names: list[str]) -> az.PlotCollection:
+    """Helper function to generate rank plots of posterior samples
+
+    :param posterior: Posterior samples (e.g., `model.trace.solution_0`)
+    :type posterior: xr.DataTree
+    :param var_names: Parameters to plot
+    :type var_names: list[str]
+    :return: ArviZ plot collection
+    :rtype: az.PlotCollection
+    """
+    with plt.rc_context(
+        {
+            "figure.constrained_layout.use": True,
+            "text.usetex": False,
+        }
+    ):
+        with az.rc_context(rc={"plot.max_subplots": None}):
+            pc = az.plot_rank_dist(
+                posterior.to_dataset().assign_coords(
+                    chain=np.arange(posterior.sizes["chain"])
+                ),
+                var_names=var_names,
+                group=posterior.name,
+                visuals={"label": False},
+                compact=False,
+            )
+            pc.map(
+                labelled_x,
+                "xlabel_dist",
+                coords={"column": "dist"},
+                subset_info=True,
+                labeller=BaseLabeller(),
+                ignore_aes=pc.aes_set,
+            )
+    return pc
 
 
 def plot_predictive(
     data: dict[str, SpecData],
-    predictive: az.InferenceData,
+    predictive: xr.DataTree,
 ) -> Iterable[Axes]:
     """Helper function to generate posterior predictive check plots.
 
     :param data: Data sets, where the key defines the name of the dataset.
     :type data: dict[str, SpecData]
-    :param predictive: Predictive samples
-    :type predictive: az.InferenceData
+    :param predictive: Predictive samples (e.g., `posterior.posterior_predictive`)
+    :type predictive: xr.DataTree
     :return: `matplotlib` `Axes`
     :rtype: Axes
     """
@@ -85,97 +134,130 @@ def plot_predictive(
 
 
 def plot_pair(
-    trace: az.InferenceData,
+    trace: xr.DataTree,
     var_names: list[str],
     combine_dims: Optional[list[str]] = None,
-    labeller: Optional[azl.MapLabeller] = None,
+    labeller: Optional[az.labels.MapLabeller] = None,
     kind: str = "scatter",
     reference_values: Optional[dict] = None,
-    kde_kwargs: Optional[dict] = None,
-    scatter_kwargs: Optional[dict] = None,
-    hexbin_kwargs: Optional[dict] = None,
-    reference_values_kwargs: Optional[dict] = None,
-) -> Iterable[Axes]:
+    **kwargs,
+) -> az.PlotMatrix:
     """Helper function to generate sample pair plots.
 
-    :param trace: Samples
-    :type trace: az.InferenceData
+    :param trace: Samples (e.g., `model.trace.solution_0`)
+    :type trace: xr.DataTree
     :param var_names: Parameter names to plot
     :type var_names: list[str]
     :param combine_dims: Dimensions to combine, by default None == []
     :type combine_dims: Optional[list[str]]
-    :param labeller: `arviz` labeler, defaults to None
-    :type labeller: Optional[azl.MapLabeller], optional
-    :param kind: plot kind, one of "scatter", "hexbin", or "kde", defaults to "scatter"
+    :param labeller: `arviz` labeller, defaults to None
+    :type labeller: Optional[az.labels.MapLabeller], optional
+    :param kind: plot kind, one of "scatter" or "kde", defaults to "scatter"
     :type kind: str
     :param reference_values: highlight reference values, defaults to None
-    :param reference_values: Optional[dict], optional
-    :param kde_kwargs: keyword arguments for arviz.plot_kde(), defaults to None
-    :param kde_kwargs: Optional[dict], optional
-    :param scatter_kwargs: keyword arguments for plt.scatter(), defaults to None
-    :param scatter_kwargs: Optional[dict], optional
-    :param hexbin_kwargs: keyword arguments for plt.hexbin(), defaults to None
-    :param hexbin_kwargs: Optional[dict], optional
-    :param reference_values_kwargs: keyword arguments for plt.scatter(), defaults to None
-    :param reference_values_kwargs: Optional[dict], optional
-    :return: `matplotlib` `Axes`
-    :rtype: Axes
+    :type reference_values: Optional[dict], optional
+    :param `**kwargs`: Additional arguments passed to :func:`arviz.plot_pair`
+    :return: ArviZ plot matrix
+    :rtype: az.PlotMatrix
     """
-    if kde_kwargs is None:
-        kde_kwargs = {
-            "hdi_probs": [
-                0.3,
-                0.6,
-                0.9,
-            ],  # Plot 30%, 60% and 90% HDI contours
-            "contourf_kwargs": {"cmap": "Grays"},
-            "contour_kwargs": {"colors": "k"},
-        }
-    if scatter_kwargs is None:
-        scatter_kwargs = {
-            "marker": ".",
-            "color": "k",
-            "alpha": 0.1,
-        }
-    if reference_values_kwargs is None:
-        reference_values_kwargs = {
-            "marker": "o",
-            "color": "r",
-            "markersize": 10,
-            "linestyle": "none",
-        }
-    if combine_dims is not None:
-        combine_dims = set(combine_dims)
+    visuals = {"dist": {"color": "k"}, "label": False}
+    if kind == "scatter":
+        visuals["scatter"] = {"color": "k", "alpha": 0.1, "marker": "."}
+    elif kind == "kde":
+        visuals["scatter"] = False
+        visuals["contourf"] = {"cmap": "Grays"}
+        visuals["contour"] = {"color": "k"}
+    else:  # pragma: no cover
+        raise ValueError(f"kind must be 'scatter' or 'kde', not {kind}")
+    combine_dims = [] if combine_dims is None else list(combine_dims)
 
-    size = int(2.0 * (len(var_names) + 1))
+    size = int(1.5 * (len(var_names) + 1))
     if not combine_dims and "cloud" in trace.dims:  # pragma: no cover
-        size = int(2.0 * (len(var_names) * len(trace.cloud) + 1))
-
+        size = int(1.5 * (len(var_names) * len(trace.cloud) + 1))
     textsize = int(np.sqrt(size)) + 8
-    with az.rc_context(rc={"plot.max_subplots": None}):
-        with warnings.catch_warnings(action="ignore"):
-            axes = az.plot_pair(
+
+    with plt.rc_context(
+        {
+            "figure.constrained_layout.use": True,
+            "axes.grid": False,
+            "axes.xmargin": 0,
+            "axes.ymargin": 0,
+            "font.size": textsize,
+            "xtick.labelsize": textsize,
+            "ytick.labelsize": textsize,
+        }
+    ):
+        with az.rc_context(rc={"plot.max_subplots": None}):
+            pc = az.plot_pair(
                 trace,
                 var_names=var_names,
-                combine_dims=combine_dims,
-                kind=kind,
-                figsize=(size, size),
+                group=trace.name,
+                sample_dims=["chain", "draw"] + combine_dims,
                 labeller=labeller,
-                marginals=True,
-                marginal_kwargs={"color": "k"},
-                textsize=textsize,
-                kde_kwargs=kde_kwargs,
-                scatter_kwargs=scatter_kwargs,
-                hexbin_kwargs=hexbin_kwargs,
-                backend_kwargs={"layout": "constrained"},
-                reference_values=reference_values,
-                reference_values_kwargs=reference_values_kwargs,
+                levels=[0.3, 0.6, 0.9],  # 30%, 60%, and 90% contours
+                visuals=visuals,
+                marginal=False,
+                figure_kwargs={"figsize": (size, size)},
+                **kwargs,
             )
 
-    # drop y-label of top left marginal
-    axes[0][0].set_ylabel("")
+    # hide the empty diagonal panels
+    pc.map(
+        lambda da, target: target.set_axis_off(),
+        ignore_aes=pc.aes_set,
+        store_artist=False,
+    )
+    # collapse the top row and right column, which only hold diagonal panels
+    fig = pc.get_viz("figure")
+    gridspec = fig.axes[0].get_subplotspec().get_gridspec()
+    n = gridspec.nrows
+    gridspec.set_height_ratios([0.001] + [1] * (n - 1))
+    gridspec.set_width_ratios([1] * (n - 1) + [0.001])
 
-    # drop grid lines
-    for ax in axes.flatten():
-        ax.grid(False)
-    return axes
+    # axis labels on the bottom row and left column
+    pc.map_triangle(
+        _label_axes,
+        triangle="lower",
+        subset_info=True,
+        labeller=az.labels.BaseLabeller() if labeller is None else labeller,
+        ignore_aes=pc.aes_set,
+        store_artist=False,
+    )
+
+    # reference values with the same shape as the samples, in var_names order
+    refs = xr.Dataset(
+        {
+            name: xr.zeros_like(trace[name].isel(chain=0, draw=0, drop=True))
+            + reference_values[name]
+            for name in var_names
+            if reference_values is not None and name in reference_values
+        }
+    )
+    if len(refs.data_vars) > 0:
+        pc.map_triangle(
+            _plot_reference,
+            data=refs,
+            triangle="lower",
+            ignore_aes=pc.aes_set,
+            store_artist=False,
+        )
+    return pc
+
+
+def _label_axes(
+    da_x, da_y, target, var_name_x, sel_x, isel_x, var_name_y, sel_y, isel_y, labeller
+):
+    """Label both axes, then keep only the labels on the outer edge of the grid."""
+    target.set_xlabel(labeller.make_label_flat(var_name_x, sel_x, isel_x))
+    target.set_ylabel(labeller.make_label_flat(var_name_y, sel_y, isel_y))
+    target.label_outer()
+
+
+def _plot_reference(da_x, da_y, target):
+    """Plot reference values on a pair plot panel."""
+    da_x, da_y = xr.broadcast(
+        da_x.reset_coords(drop=True), da_y.reset_coords(drop=True)
+    )
+    x = da_x.values.ravel()
+    y = da_y.transpose(*da_x.dims).values.ravel()
+    target.plot(x, y, "ro", markersize=10, markeredgecolor="k")

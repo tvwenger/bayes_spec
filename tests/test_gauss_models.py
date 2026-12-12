@@ -1,5 +1,5 @@
 """
-test_gauss_models.py - Unit tests for GaussLine models and
+test_gauss_models.py - Unit tests for GaussModel and
 bayes_spec sampling functions
 
 Copyright(C) 2024 by
@@ -11,11 +11,11 @@ import pytest
 
 import numpy as np
 
-import arviz as az
 import graphviz
+import xarray as xr
 
 from bayes_spec import SpecData
-from bayes_spec.models import GaussModel, GaussNoiseModel
+from bayes_spec.models import GaussModel
 
 import jax
 import numpyro
@@ -50,7 +50,9 @@ _MODEL.add_likelihood()
 
 def test_gauss_model():
     assert isinstance(_MODEL.graph(), graphviz.sources.Source)
-    assert isinstance(_MODEL.sample_prior_predictive(), az.InferenceData)
+    prior = _MODEL.sample_prior_predictive(samples=10)
+    assert isinstance(prior, xr.DataTree)
+    assert prior.prior_predictive["observation"].sizes["draw"] == 10
     with pytest.raises(ValueError):
         _MODEL.sample_posterior_predictive()
 
@@ -68,6 +70,21 @@ def test_gauss_model_nan():
     )
     model.add_likelihood()
     model._validate()
+
+
+def test_gauss_model_ripples_sample():
+    # Sample single-component model with ripples
+    model = GaussModel(
+        _DATA, 1, baseline_degree=0, seed=1234, ripples=True, verbose=True
+    )
+    model.add_priors(
+        prior_ripple_amplitude=1.0,
+        prior_ripple_wavenumber=[1.0, 10.0],
+    )
+    model.add_likelihood()
+    model.sample(init="auto", tune=100, draws=100, chains=2, cores=2)
+    model.solve()
+    assert "ripple_observation_weight" in model.trace.posterior
 
 
 def test_gauss_model_vi():
@@ -100,8 +117,15 @@ def test_gauss_model_sample():
     assert model.unique_solution
     assert model.bic() < model.null_bic()
     assert model.bic(chain=0) < model.null_bic()
-    assert isinstance(model.sample_posterior_predictive(), az.InferenceData)
-    assert isinstance(model.sample_posterior_predictive(solution=0), az.InferenceData)
+    assert isinstance(model.sample_posterior_predictive(), xr.DataTree)
+    assert isinstance(model.sample_posterior_predictive(solution=0), xr.DataTree)
+    # solutions are stored as DataTree groups
+    assert "solution_0" in model.trace.children
+    solution_chains = set(model.trace.solution_0.chain.values)
+    assert solution_chains <= set(model.trace.posterior.chain.values)
+    # re-solving replaces existing solutions
+    model.solve()
+    assert model.solutions == [0]
 
 
 def test_gauss_model_ordered_sample():
@@ -134,14 +158,39 @@ def test_gauss_model_sample_smc():
     _MODEL.sample_smc(chains=2, draws=100)
 
 
+def test_gauss_model_sample_auto_nuts_kwargs():
+    # NUTS arguments are passed via pm.sample(nuts={...}) in pymc >= 6
+    _MODEL.sample(
+        init="auto",
+        nuts_sampler="pymc",
+        tune=100,
+        draws=100,
+        chains=2,
+        cores=2,
+        nuts_kwargs={"target_accept": 0.9},
+    )
+
+
 def test_gauss_model_nutpie():
     # Sample with nutpie
     _MODEL.sample(nuts_sampler="nutpie", tune=100, draws=100)
+    assert isinstance(_MODEL.trace, xr.DataTree)
+    assert "log_likelihood" in _MODEL.trace.children
+
+
+def test_gauss_model_nutpie_auto():
+    # Sample with nutpie without custom initialization
+    _MODEL.sample(init="auto", nuts_sampler="nutpie", tune=100, draws=100)
 
 
 def test_gauss_model_numpyro():
     # Sample with numpyro
-    _MODEL.sample(nuts_sampler="numpyro", tune=100, draws=100)
+    _MODEL.sample(
+        nuts_sampler="numpyro",
+        tune=100,
+        draws=100,
+        nuts_kwargs={"target_accept": 0.9},
+    )
 
 
 def test_gauss_model_blackjax():
@@ -165,26 +214,5 @@ def test_gauss_model_prior_shape():
         model.add_priors(prior_baseline_coeffs={"observation": [1.0, 2.0, 3.0]})
 
 
-def test_gauss_noise_model():
-    # Fit single-component model with VI
-    model = GaussNoiseModel(_DATA, 1, baseline_degree=0, seed=1234, verbose=True)
-    model.add_priors(prior_baseline_coeffs=[1.0])
-    model.add_likelihood()
-    model.fit(n=1_000, rel_tolerance=0.01, abs_tolerance=0.1, learning_rate=1e-2)
-
-
-def test_gauss_noise_model_ripples():
-    # Fit single-component model with VI
-    model = GaussNoiseModel(
-        _DATA, 1, baseline_degree=0, seed=1234, ripples=True, verbose=True
-    )
-    model.add_priors(prior_baseline_coeffs=[1.0])
-    model.add_likelihood()
-    model.fit(n=1_000, rel_tolerance=0.01, abs_tolerance=0.1, learning_rate=1e-2)
-
-
-def test_gauss_noise_model_prior_shape():
-    # Regression tests for https://github.com/tvwenger/bayes_spec/issues/43
-    model = GaussNoiseModel(_DATA, 1, baseline_degree=0, seed=1234, verbose=True)
-    with pytest.raises(ValueError):
-        model.add_priors(prior_rms=[1.0, 1.0])
+def test_gauss_model_pymc():
+    _MODEL.sample(nuts_sampler="pymc", tune=100, draws=100)

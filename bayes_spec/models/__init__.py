@@ -1,4 +1,3 @@
-__all__ = ["GaussModel", "GaussNoiseModel"]
+__all__ = ["GaussModel"]
 
 from bayes_spec.models.gauss_model import GaussModel
-from bayes_spec.models.gauss_noise_model import GaussNoiseModel

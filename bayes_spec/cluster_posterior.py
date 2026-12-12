@@ -9,7 +9,6 @@ This code is licensed under MIT license (see LICENSE for details)
 
 from typing import Iterable
 
-import arviz as az
 import numpy as np
 import xarray
 from scipy.stats import mode
@@ -17,7 +16,7 @@ from sklearn.mixture import GaussianMixture
 
 
 def cluster_posterior(
-    trace: az.InferenceData,
+    trace: xarray.Dataset,
     n_clusters: int,
     cluster_features: Iterable[str],
     num_gmm_samples: int = 10_000,
@@ -37,8 +36,8 @@ def cluster_posterior(
     (3) solve the labeling degeneracy by identifying the most common order of components
     among chains in each solution.
 
-    :param trace: Posterior samples
-    :type trace: az.InferenceData
+    :param trace: Posterior samples (e.g., `model.trace["posterior"].to_dataset()`)
+    :type trace: xarray.Dataset
     :param n_clusters: Number of GMM clusters
     :type n_clusters: int
     :param cluster_features: Parameter names to use for clustering

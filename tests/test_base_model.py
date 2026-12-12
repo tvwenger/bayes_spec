@@ -11,7 +11,7 @@ import pytest
 
 import numpy as np
 import pymc as pm
-import arviz.labels as azl
+import arviz as az
 
 from bayes_spec import BaseModel, SpecData
 
@@ -107,7 +107,7 @@ def test_attributes():
     with pytest.raises(ValueError):
         _ = model._get_unique_solution
     assert not model.unique_solution
-    assert isinstance(model.labeller, azl.MapLabeller)
+    assert isinstance(model.labeller, az.labels.MapLabeller)
     assert model._validate()
 
 
