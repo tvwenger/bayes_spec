@@ -40,17 +40,17 @@ Read below to get started, and check out the tutorials and guides here: https://
 
 Install with `pip` in a `conda` virtual environment:
 ```
-mamba create -n bayes_spec -c conda-forge "python=3.14" "pymc>=6" "rust>=1.89" pip
+mamba create -n bayes_spec -c conda-forge "python=3.14" "pymc>=6" "rust>=1.89" graphviz pip
 mamba activate bayes_spec
 pip install "nutpie @ git+https://github.com/tvwenger/nutpie.git@ae0b842da4d3aee8b840b76c30a722688a096e17"
-pip install bayes_spec
+pip install "bayes_spec>=2"
 ```
 
 `bayes_spec` uses features of [`nutpie`](https://github.com/pymc-devs/nutpie) that are not yet released, so `nutpie` must be built from source. This requires the Rust toolchain (installed above), a C/C++ compiler, `clang`/`libclang`, and `cmake`. Install the latter with your system package manager:
 - Debian/Ubuntu: `sudo apt install build-essential clang libclang-dev cmake`
 - macOS: `xcode-select --install` (compilers and `libclang`) and `brew install cmake`
 
-The build takes several minutes. If it fails with `Unable to find libclang`, set `LIBCLANG_PATH` to the directory that contains `libclang` (e.g., `export LIBCLANG_PATH=/usr/lib/llvm-18/lib`) and try again. Once a new version of `nutpie` is released, the `pip install nutpie` step will no longer be necessary.
+The build takes several minutes. If it fails with `Unable to find libclang`, set `LIBCLANG_PATH` to the directory that contains `libclang` (e.g., `export LIBCLANG_PATH=/usr/lib/llvm-18/lib`) and try again. Once a new version of `nutpie` is released, the `pip install nutpie` step will no longer be necessary. The `graphviz` package provides the Graphviz programs used to visualize models with `model.graph()`.
 
 `bayes_spec` requires Python 3.12 or later, `pymc` version 6 or later, and `arviz` version 1.1 or later. Posterior samples (e.g., `model.trace`) are [`xarray.DataTree`](https://docs.xarray.dev/en/stable/user-guide/hierarchical-data.html) objects. If you need the older `pymc` 5 / `arviz` 0.x stack, install `bayes_spec<2`.
 
@@ -101,7 +101,7 @@ sim_brightness = model.model.observation.eval({
     "fwhm": [25.0, 40.0, 35.0], # FWHM line width (km/s)
     "line_area": [250.0, 125.0, 175.0], # line area (K km/s)
     "velocity": [-35.0, 10.0, 55.0], # velocity (km/s)
-    "baseline_observation_norm": [-0.5, -2.0, 3.0], # normalized baseline coefficients
+    "baseline_observation_norm": [-0.5, -2.0, 0.5], # normalized baseline coefficients
 })
 
 # Pack data structure with synthetic "observation"

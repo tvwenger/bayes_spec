@@ -613,9 +613,10 @@ class BaseModel(ABC):
     ):
         """Sample posterior distribution using MCMC.
 
-        :param init: Initialization strategy. If "custom", initialize the NUTS mass matrix and the starting
-            point of each chain from a variational inference approximation (see :func:`fit`). Otherwise, the
-            strategy is passed to :func:`pymc.sample`, defaults to "custom"
+        :param init: Initialization strategy. If "custom", start each chain from a different sample of a
+            variational inference approximation (see :func:`fit`), and, for `nuts_sampler="pymc"`, also
+            initialize the NUTS mass matrix from the approximation. Otherwise, the strategy is passed to
+            :func:`pymc.sample` (it is ignored by nutpie, which uses its own initialization), defaults to "custom"
         :type init: str, optional
         :param n_init: Number of initialization iterations, defaults to 20_000
         :type n_init: int, optional
