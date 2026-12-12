@@ -15,7 +15,7 @@ dependencies:
   - pymc>=6,<7
   - pytensor
   - numba
-  - arviz
+  - arviz>=1.1,<2
   - xarray
   - matplotlib
   - scipy
@@ -24,7 +24,7 @@ dependencies:
   - nvidia::cuda-toolkit
   - jaxlib[cuda]
   - jax
-  - blackjax
+  - blackjax>=1.5,<1.6
   - numpyro
   - fastprogress
   # nutpie is built from source (see requirements-dev.txt), which needs:

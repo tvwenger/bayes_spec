@@ -5,7 +5,7 @@ pymc>=6,<7
 pytensor
 nutpie
 numba
-arviz
+arviz>=1.1,<2
 xarray
 matplotlib
 scipy
@@ -13,6 +13,6 @@ scikit-learn
 graphviz
 jaxlib
 jax
-blackjax
+blackjax>=1.5,<1.6
 numpyro
 fastprogress

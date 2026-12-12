@@ -39,13 +39,13 @@ Read below to get started, and check out the tutorials and guides here: https://
 
 Install with `pip` in a `conda` virtual environment:
 ```
-conda create --name bayes_spec -c conda-forge "python>=3.12" "pymc>=6" "rust>=1.89" c-compiler cxx-compiler clang libclang cmake pip
-conda activate bayes_spec
+mamba env create -n bayes_spec "python>=3.12" "pymc>=6" "rust>=1.89" c-compiler cxx-compiler clang libclang cmake pip
+mamba activate bayes_spec
 pip install "nutpie @ git+https://github.com/tvwenger/nutpie.git@ae0b842da4d3aee8b840b76c30a722688a096e17"
 pip install bayes_spec
 ```
 
-`bayes_spec` uses features of [`nutpie`](https://github.com/pymc-devs/nutpie) that are not yet released, so `nutpie` must be built from source, which requires the Rust toolchain, `clang`, and `cmake` (installed above with `conda`). The build takes several minutes. If it fails with `Unable to find libclang`, run `export LIBCLANG_PATH=$CONDA_PREFIX/lib` and try again. Once a new version of `nutpie` is released, the `pip install nutpie` step will no longer be necessary.
+`bayes_spec` uses features of [`nutpie`](https://github.com/pymc-devs/nutpie) that are not yet released, so `nutpie` must be built from source, which requires the Rust toolchain, `clang`, and `cmake` (installed above with `mamba`). The build takes several minutes. If it fails with `Unable to find libclang`, run `export LIBCLANG_PATH=$CONDA_PREFIX/lib` and try again. Once a new version of `nutpie` is released, the `pip install nutpie` step will no longer be necessary.
 
 `bayes_spec` requires Python 3.12 or later, `pymc` version 6 or later, and `arviz` version 1.1 or later. Posterior samples (e.g., `model.trace`) are [`xarray.DataTree`](https://docs.xarray.dev/en/stable/user-guide/hierarchical-data.html) objects. If you need the older `pymc` 5 / `arviz` 0.x stack, install `bayes_spec<2`.
 
@@ -56,10 +56,10 @@ Alternatively, download and unpack the [latest release](https://github.com/tvwen
 Install in a `conda` virtual environment:
 ```
 cd /path/to/bayes_spec
-conda env create -f environment.yml
+mamba env create -f environment.yml
 # or, if you would like to use CUDA (nvidia GPU) samplers:
-# conda env create -f environment-cuda.yml
-conda activate bayes_spec-dev
+# mamba env create -f environment-cuda.yml
+mamba activate bayes_spec-dev
 # build nutpie from source (takes several minutes)
 pip install -r requirements-dev.txt
 pip install -e .
