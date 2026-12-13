@@ -77,6 +77,13 @@ def test_plots():
         ),
         az.PlotMatrix,
     )
+    # figure size follows the number of panels, not the dimensions of unplotted variables
+    pc = plot_pair(model.trace.solution_0, ["fwhm", "velocity"], combine_dims=["cloud"])
+    assert np.allclose(pc.get_viz("figure").get_size_inches(), [4.0, 4.0])
+    pc = plot_pair(
+        model.trace.solution_0, ["fwhm", "velocity", "baseline_observation_norm"]
+    )
+    assert np.allclose(pc.get_viz("figure").get_size_inches(), [6.0, 6.0])
     assert isinstance(
         plot_traces(model.trace.solution_0, model.cloud_deterministics),
         az.PlotCollection,
