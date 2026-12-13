@@ -8,6 +8,7 @@ This code is licensed under MIT license (see LICENSE for details)
 
 import numpy as np
 
+import bayes_spec.base_model
 from bayes_spec import SpecData, Optimize
 from bayes_spec.models import GaussModel
 
@@ -130,6 +131,36 @@ def test_optimize_mcmc():
             "draws": 500,
         },
     )
+
+
+def test_optimize_mcmc_failure(monkeypatch):
+    # If sampling fails, the model has no trace (rather than the VI draws used to
+    # initialize the chains), and Optimize treats it as a failed model.
+    def failed_sample(*args, **kwargs):
+        raise RuntimeError("sampling failed")
+
+    monkeypatch.setattr(bayes_spec.base_model.nutpie, "sample", failed_sample)
+    opt = Optimize(GaussModel, _DATA, max_n_clouds=2, verbose=True)
+    opt.add_priors()
+    opt.add_likelihood()
+    opt.optimize(
+        approx=False,
+        smc=False,
+        sample_kwargs={
+            "n_init": 1_000,
+            "init_kwargs": {
+                "rel_tolerance": 0.01,
+                "abs_tolerance": 0.1,
+                "learning_rate": 1e-2,
+            },
+            "chains": 2,
+            "tune": 100,
+            "draws": 100,
+        },
+    )
+    assert all(model.trace is None for model in opt.models.values())
+    assert all(np.isinf(opt.bics[n_cloud]) for n_cloud in opt.models)
+    assert opt.best_model is None
 
 
 def test_optimize_vi_smc():
