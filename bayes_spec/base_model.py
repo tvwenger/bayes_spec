@@ -569,6 +569,9 @@ class BaseModel(ABC):
         # validate
         assert self._validate()
 
+        # discard any previous result, so a failure does not leave a stale trace
+        self.trace = None
+
         with self.model:
             self.mean_field = pm.ADVI(
                 random_seed=self.seed,
@@ -594,11 +597,12 @@ class BaseModel(ABC):
             )
             self.fit_mean = np.array(self.fit_tracker["mean"])
             self.fit_std = np.array(self.fit_tracker["std"])
-            self.trace = self.approx.sample(draws, random_seed=self.seed)
+            trace = self.approx.sample(draws, random_seed=self.seed)
             if compute_log_likelihood:
                 if self.verbose:
                     print("Adding log-likelihood to trace")
-                pm.compute_log_likelihood(self.trace, progressbar=self.verbose)
+                pm.compute_log_likelihood(trace, progressbar=self.verbose)
+        self.trace = trace
 
     def sample(
         self,
@@ -650,12 +654,18 @@ class BaseModel(ABC):
         if nuts_sampler in ["numpyro", "blackjax"]:
             frozen_model = freeze_dims_and_data(self.model)
 
+        # discard any previous result, so a failure does not leave a stale trace
+        self.trace = None
+
         initial_points = None
         step = None
         if init == "custom":
             # we only need the approximation, so skip the log-likelihood
             fit_kwargs = {"compute_log_likelihood": False, **init_kwargs}
             self.fit(n=n_init, draws=chains, **fit_kwargs)
+            # The VI draws are not the result of sample(). Drop them, so that a failure
+            # below does not leave a single-chain trace without a log-likelihood.
+            self.trace = None
 
             # Initialize the NUTS mass matrix from the VI approximation
             if nuts_sampler == "pymc":
@@ -690,7 +700,7 @@ class BaseModel(ABC):
                 compiled = compiled.with_init_point_fn(
                     lambda model, rng, c: initial_points[c]
                 )
-            self.trace = nutpie.sample(
+            trace = nutpie.sample(
                 compiled,
                 chains=chains,
                 progress_bar=self.verbose,
@@ -712,7 +722,7 @@ class BaseModel(ABC):
                 sample_kwargs["nuts"] = nuts
 
             with frozen_model:
-                self.trace = pm.sample(
+                trace = pm.sample(
                     # "custom" is a bayes_spec strategy, which pymc does not know
                     init="auto" if init == "custom" else init,
                     initvals=initial_points,
@@ -729,7 +739,8 @@ class BaseModel(ABC):
         with frozen_model:
             if self.verbose:
                 print("Adding log-likelihood to trace")
-            pm.compute_log_likelihood(self.trace, progressbar=self.verbose)
+            pm.compute_log_likelihood(trace, progressbar=self.verbose)
+        self.trace = trace
 
         # diagnostics
         if self.verbose:
@@ -750,15 +761,19 @@ class BaseModel(ABC):
         # validate
         assert self._validate()
 
+        # discard any previous result, so a failure does not leave a stale trace
+        self.trace = None
+
         with self.model:
-            self.trace = pm.sample_smc(
+            trace = pm.sample_smc(
                 progressbar=self.verbose,
                 compute_convergence_checks=False,
                 **kwargs,
             )
             if self.verbose:
                 print("Adding log-likelihood to trace")
-            pm.compute_log_likelihood(self.trace, progressbar=self.verbose)
+            pm.compute_log_likelihood(trace, progressbar=self.verbose)
+        self.trace = trace
 
     def solve(self, **kwargs):
         """Identify unique solutions and break the labeling degeneracy.
