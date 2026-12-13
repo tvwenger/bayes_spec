@@ -171,9 +171,22 @@ def plot_pair(
         raise ValueError(f"kind must be 'scatter' or 'kde', not {kind}")
     combine_dims = [] if combine_dims is None else list(combine_dims)
 
-    size = int(1.5 * (len(var_names) + 1))
-    if not combine_dims and "cloud" in trace.dims:  # pragma: no cover
-        size = int(1.5 * (len(var_names) * len(trace.cloud) + 1))
+    # one row/column per element of each variable along its non-sample dimensions
+    # (e.g., one per cloud when the cloud dimension is not combined)
+    sample_dims = ["chain", "draw"] + combine_dims
+    n_panels = sum(
+        int(
+            np.prod(
+                [
+                    length
+                    for dim, length in trace[name].sizes.items()
+                    if dim not in sample_dims
+                ]
+            )
+        )
+        for name in var_names
+    )
+    size = int(1.5 * (n_panels + 1))
     textsize = int(np.sqrt(size)) + 8
 
     with plt.rc_context(
@@ -192,7 +205,7 @@ def plot_pair(
                 trace,
                 var_names=var_names,
                 group=trace.name,
-                sample_dims=["chain", "draw"] + combine_dims,
+                sample_dims=sample_dims,
                 labeller=labeller,
                 levels=[0.3, 0.6, 0.9],  # 30%, 60%, and 90% contours
                 visuals=visuals,
