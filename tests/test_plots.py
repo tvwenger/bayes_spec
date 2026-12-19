@@ -9,6 +9,7 @@ This code is licensed under MIT license (see LICENSE for details)
 
 import numpy as np
 import arviz as az
+import pytest
 
 from matplotlib.axes import Axes
 
@@ -77,6 +78,21 @@ def test_plots():
         ),
         az.PlotMatrix,
     )
+    # user-defined contour levels
+    assert isinstance(
+        plot_pair(
+            model.trace.solution_0,
+            ["fwhm", "velocity"],
+            combine_dims=["cloud"],
+            kind="kde",
+            levels=[0.94, 0.5, 0.8],
+        ),
+        az.PlotMatrix,
+    )
+    with pytest.raises(ValueError):
+        plot_pair(
+            model.trace.solution_0, ["fwhm", "velocity"], kind="kde", levels=[0.5, 1.2]
+        )
     # figure size follows the number of panels, not the dimensions of unplotted variables
     pc = plot_pair(model.trace.solution_0, ["fwhm", "velocity"], combine_dims=["cloud"])
     assert np.allclose(pc.get_viz("figure").get_size_inches(), [4.0, 4.0])

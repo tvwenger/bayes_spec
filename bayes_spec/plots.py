@@ -140,6 +140,7 @@ def plot_pair(
     labeller: Optional[az.labels.MapLabeller] = None,
     kind: str = "scatter",
     reference_values: Optional[dict] = None,
+    levels: Iterable[float] = (0.3, 0.6, 0.9),
     **kwargs,
 ) -> az.PlotMatrix:
     """Helper function to generate sample pair plots.
@@ -156,6 +157,9 @@ def plot_pair(
     :type kind: str
     :param reference_values: highlight reference values, defaults to None
     :type reference_values: Optional[dict], optional
+    :param levels: Probability levels of the contours when `kind="kde"`, each between
+        0 and 1, defaults to (0.3, 0.6, 0.9) (30%, 60%, and 90% contours)
+    :type levels: Iterable[float], optional
     :param `**kwargs`: Additional arguments passed to :func:`arviz.plot_pair`
     :return: ArviZ plot matrix
     :rtype: az.PlotMatrix
@@ -169,6 +173,9 @@ def plot_pair(
         visuals["contour"] = {"color": "k"}
     else:  # pragma: no cover
         raise ValueError(f"kind must be 'scatter' or 'kde', not {kind}")
+    levels = sorted(float(level) for level in levels)
+    if len(levels) == 0 or not all(0.0 < level < 1.0 for level in levels):
+        raise ValueError(f"levels must be between 0 and 1, not {levels}")
     combine_dims = [] if combine_dims is None else list(combine_dims)
 
     # one row/column per element of each variable along its non-sample dimensions
@@ -207,7 +214,7 @@ def plot_pair(
                 group=trace.name,
                 sample_dims=sample_dims,
                 labeller=labeller,
-                levels=[0.3, 0.6, 0.9],  # 30%, 60%, and 90% contours
+                levels=levels,
                 visuals=visuals,
                 marginal=False,
                 figure_kwargs={"figsize": (size, size)},
