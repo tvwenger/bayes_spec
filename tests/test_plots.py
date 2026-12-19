@@ -89,6 +89,18 @@ def test_plots():
         ),
         az.PlotMatrix,
     )
+    # samples outside of the outermost contour
+    assert isinstance(
+        plot_pair(
+            model.trace.solution_0,
+            ["fwhm", "velocity"],
+            combine_dims=["cloud"],
+            kind="kde",
+            outliers=True,
+            outlier_kwargs={"color": "b"},
+        ),
+        az.PlotMatrix,
+    )
     with pytest.raises(ValueError):
         plot_pair(
             model.trace.solution_0, ["fwhm", "velocity"], kind="kde", levels=[0.5, 1.2]
