@@ -7,7 +7,15 @@ This code is licensed under MIT license (see LICENSE for details)
 """
 
 from abc import ABC, abstractmethod
+from concurrent.futures import ProcessPoolExecutor
+import itertools
+import math
+import multiprocessing
+import os
 from typing import Optional, Iterable
+import warnings
+
+import cloudpickle
 
 import pymc as pm
 from pymc.variational import Approximation
@@ -30,6 +38,155 @@ from scipy.stats import norm
 
 from bayes_spec import SpecData
 from bayes_spec.cluster_posterior import cluster_posterior
+
+
+def _run_advi(
+    model: pm.Model,
+    n: int = 20_000,
+    rel_tolerance: float = 0.01,
+    abs_tolerance: float = 0.01,
+    learning_rate: float = 0.01,
+    obj_n_mc: int = 1,
+    total_grad_norm_constraint: float = 10.0,
+    start: Optional[dict] = None,
+    random_seed=None,
+    progressbar: bool = False,
+    **kwargs,
+):
+    """Fit a mean-field ADVI approximation to the posterior of a model.
+
+    :param model: PyMC model
+    :type model: pm.Model
+    :param random_seed: Random seed, defaults to None
+    :param progressbar: Show a progress bar, defaults to False
+    :type progressbar: bool, optional
+    :param `**kwargs`: Additional arguments passed to :func:`advi.fit`. See :func:`BaseModel.fit` for the others.
+    :return: The ADVI object, the fitted approximation, and the parameter tracker
+    :rtype: tuple[pm.ADVI, Approximation, Tracker]
+    """
+    with model:
+        mean_field = pm.ADVI(random_seed=random_seed, start=start)
+        tracker = Tracker(
+            mean=mean_field.approx.mean.eval,
+            std=mean_field.approx.std.eval,
+        )
+        callbacks = [
+            tracker,
+            CheckParametersConvergence(tolerance=rel_tolerance, diff="relative"),
+            CheckParametersConvergence(tolerance=abs_tolerance, diff="absolute"),
+        ]
+        approx = mean_field.fit(
+            n=n,
+            progressbar=progressbar,
+            callbacks=callbacks,
+            obj_n_mc=obj_n_mc,
+            obj_optimizer=pm.adam(learning_rate=learning_rate),
+            total_grad_norm_constraint=total_grad_norm_constraint,
+            **kwargs,
+        )
+    return mean_field, approx, tracker
+
+
+def _approx_mean_point(approx: Approximation) -> dict:
+    """Return the mean of a VI approximation as a point (a dictionary keyed by value variable name,
+    i.e., in the transformed space of the sampler).
+
+    :param approx: VI approximation
+    :type approx: Approximation
+    :return: Mean of the approximation
+    :rtype: dict
+    """
+    point = {}
+    for group in approx.groups:
+        mean = group.mean.eval()
+        for name, slc, shape, dtype in group.ordering.values():
+            point[name] = mean[slc].reshape(shape).astype(dtype)
+    return point
+
+
+def _vi_init(model: pm.Model, fit_kwargs: dict, start: Optional[dict], random_seed):
+    """Run one VI initialization and summarize the result with picklable objects.
+
+    :param model: PyMC model
+    :type model: pm.Model
+    :param fit_kwargs: Keyword arguments passed to :func:`_run_advi`
+    :type fit_kwargs: dict
+    :param start: VI starting point
+    :type start: Optional[dict]
+    :param random_seed: Random seed
+    :return: The mean point, final mean and standard deviation (flat arrays), number of iterations,
+        and final loss of the approximation
+    :rtype: dict
+    """
+    _, approx, tracker = _run_advi(
+        model, start=start, random_seed=random_seed, progressbar=False, **fit_kwargs
+    )
+    return {
+        "point": _approx_mean_point(approx),
+        "mean": np.asarray(tracker["mean"][-1]),
+        "std": np.asarray(tracker["std"][-1]),
+        "n_iter": len(approx.hist),
+        "loss": float(approx.hist[-1]) if len(approx.hist) > 0 else np.nan,
+    }
+
+
+def _vi_init_worker(
+    model_bytes: bytes, fit_kwargs: dict, start: Optional[dict], random_seed
+):  # pragma: no cover (runs in a child process)
+    """Run :func:`_vi_init` in a child process on a cloudpickled model."""
+    model = cloudpickle.loads(model_bytes)
+    return _vi_init(model, fit_kwargs, start, random_seed)
+
+
+def _start_permutations(n_clouds: int, chains: int, rng: np.random.Generator) -> list:
+    """Return one permutation of the cloud indices for each chain. The first chain keeps the
+    original order. If there are at least as many chains as permutations, every permutation
+    is used (and repeated in order); otherwise, each chain gets a different random permutation.
+
+    :param n_clouds: Number of clouds
+    :type n_clouds: int
+    :param chains: Number of chains
+    :type chains: int
+    :param rng: Random number generator
+    :type rng: np.random.Generator
+    :return: Permutations, each a tuple of cloud indices
+    :rtype: list[tuple]
+    """
+    if math.factorial(n_clouds) <= chains:
+        perms = list(itertools.permutations(range(n_clouds)))
+        return [perms[i % len(perms)] for i in range(chains)]
+    perms = [tuple(range(n_clouds))]
+    while len(perms) < chains:
+        perm = tuple(int(i) for i in rng.permutation(n_clouds))
+        if perm not in perms:
+            perms.append(perm)
+    return perms
+
+
+def check_chains_per_order(chains: int, n_clouds: int, min_chains_per_order: int = 2) -> bool:
+    """Check that there are enough chains for every order of the clouds to start at least
+    `min_chains_per_order` chains (see `permute_start` in :func:`BaseModel.sample`). Warn if not.
+
+    :param chains: Number of chains
+    :type chains: int
+    :param n_clouds: Number of clouds
+    :type n_clouds: int
+    :param min_chains_per_order: Minimum number of chains per cloud order, defaults to 2
+    :type min_chains_per_order: int, optional
+    :return: True if there are enough chains
+    :rtype: bool
+    """
+    n_orders = math.factorial(n_clouds)
+    needed = min_chains_per_order * n_orders
+    if chains < needed:
+        warnings.warn(
+            f"{chains} chains are too few for every one of the {n_orders} orders of {n_clouds} clouds "
+            + f"to start at least {min_chains_per_order} chains. Use at least {needed} chains.",
+            UserWarning,
+            stacklevel=3,
+        )
+        return False
+    return True
 
 
 class BaseModel(ABC):
@@ -105,8 +262,10 @@ class BaseModel(ABC):
         self.fit_tracker = None
         self.fit_mean = None
         self.fit_std = None
+        self.init_fits: Optional[list[dict]] = None
         self.trace: Optional[xr.DataTree] = None
         self.solutions: list = []
+        self.solution_bics: list = []
         self._chains_converged: bool = None
 
     @abstractmethod
@@ -572,29 +731,20 @@ class BaseModel(ABC):
         # discard any previous result, so a failure does not leave a stale trace
         self.trace = None
 
+        self.mean_field, self.approx, self.fit_tracker = _run_advi(
+            self.model,
+            n=n,
+            rel_tolerance=rel_tolerance,
+            abs_tolerance=abs_tolerance,
+            learning_rate=learning_rate,
+            obj_n_mc=obj_n_mc,
+            total_grad_norm_constraint=total_grad_norm_constraint,
+            start=start,
+            random_seed=self.seed,
+            progressbar=self.verbose,
+            **kwargs,
+        )
         with self.model:
-            self.mean_field = pm.ADVI(
-                random_seed=self.seed,
-                start=start,
-            )
-            self.fit_tracker = Tracker(
-                mean=self.mean_field.approx.mean.eval,
-                std=self.mean_field.approx.std.eval,
-            )
-            callbacks = [
-                self.fit_tracker,
-                CheckParametersConvergence(tolerance=rel_tolerance, diff="relative"),
-                CheckParametersConvergence(tolerance=abs_tolerance, diff="absolute"),
-            ]
-            self.approx: Approximation = self.mean_field.fit(
-                n=n,
-                progressbar=self.verbose,
-                callbacks=callbacks,
-                obj_n_mc=obj_n_mc,
-                obj_optimizer=pm.adam(learning_rate=learning_rate),
-                total_grad_norm_constraint=total_grad_norm_constraint,
-                **kwargs,
-            )
             self.fit_mean = np.array(self.fit_tracker["mean"])
             self.fit_std = np.array(self.fit_tracker["std"])
             trace = self.approx.sample(draws, random_seed=self.seed)
@@ -603,6 +753,120 @@ class BaseModel(ABC):
                     print("Adding log-likelihood to trace")
                 pm.compute_log_likelihood(trace, progressbar=self.verbose)
         self.trace = trace
+
+    def _vi_inits(
+        self,
+        chains: int,
+        n_init: int,
+        init_kwargs: dict,
+        permute_start: bool = True,
+        init_cores: Optional[int] = None,
+        start_spread: Optional[dict[str, Iterable[float]]] = None,
+    ) -> list[dict]:
+        """Run one independent VI fit per chain, for the "custom" initialization of :func:`sample`.
+
+        :param chains: Number of chains
+        :type chains: int
+        :param n_init: Maximum number of VI iterations of each fit
+        :type n_init: int
+        :param init_kwargs: Keyword arguments passed to :func:`fit`
+        :type init_kwargs: dict
+        :param permute_start: Permute the cloud order of the starting point between chains, defaults to True
+        :type permute_start: bool, optional
+        :param init_cores: Number of fits to run in parallel, defaults to None (one per chain, up to the
+            number of CPUs)
+        :type init_cores: Optional[int], optional
+        :param start_spread: Keys are parameter names and values are lower and upper limits. The range
+            between the limits is split into `n_clouds` equal sub-ranges, and each chain starts one cloud
+            at a random value in each sub-range, in the chain's order of the clouds, defaults to None
+        :type start_spread: Optional[dict[str, Iterable[float]]], optional
+        :return: One summary per chain with keys "start" (the VI starting point), "seed",
+            "point" (mean of the approximation, keyed by value variable), "mean" and "std" (flat
+            arrays), "n_iter" (number of VI iterations), and "loss" (final loss)
+        :rtype: list[dict]
+        """
+        fit_kwargs = dict(init_kwargs)
+        start = fit_kwargs.pop("start", None)
+        # these fit() arguments concern the VI draws, which we do not use
+        fit_kwargs.pop("draws", None)
+        fit_kwargs.pop("compute_log_likelihood", None)
+        fit_kwargs["n"] = n_init
+
+        # a different starting point for each chain
+        if start is None and start_spread is None:
+            starts = [None] * chains
+        else:
+            rng = np.random.default_rng(self.seed)
+            if permute_start and self.n_clouds > 1:
+                perms = _start_permutations(self.n_clouds, chains, rng)
+            else:
+                perms = [tuple(range(self.n_clouds))] * chains
+            starts = []
+            for perm in perms:
+                chain_start = {}
+                # permute the per-cloud start values
+                if start is not None:
+                    for key, value in start.items():
+                        value = np.asarray(value)
+                        if value.ndim > 0 and value.shape[0] == self.n_clouds:
+                            value = value[list(perm)]
+                        chain_start[key] = value
+                # one random start value in each of n_clouds equal sub-ranges between the
+                # limits (so the values are increasing and spread out), in this chain's order
+                if start_spread is not None:
+                    for key, (low, high) in start_spread.items():
+                        edges = np.linspace(low, high, self.n_clouds + 1)
+                        value = edges[:-1] + np.diff(edges) * rng.uniform(size=self.n_clouds)
+                        chain_start[key] = value[list(perm)]
+                starts.append(chain_start)
+
+        # an independent random seed for each chain (from fresh entropy if self.seed is None)
+        seeds = [
+            int(seq.generate_state(1)[0])
+            for seq in np.random.SeedSequence(self.seed).spawn(chains)
+        ]
+
+        if init_cores is None:
+            init_cores = chains
+        init_cores = max(1, min(init_cores, chains, os.cpu_count() or 1))
+
+        if self.verbose:
+            print(
+                f"Running {chains} VI initializations "
+                + ("in serial" if init_cores == 1 else f"on {init_cores} cores")
+            )
+        if init_cores == 1:
+            results = [
+                _vi_init(self.model, fit_kwargs, starts[chain], seeds[chain])
+                for chain in range(chains)
+            ]
+        else:  # pragma: no cover (child processes are not traced)
+            # spawn (rather than fork) child processes, since forking a process that
+            # runs threads (e.g., JAX, numba) can deadlock
+            model_bytes = cloudpickle.dumps(self.model)
+            context = multiprocessing.get_context("spawn")
+            with ProcessPoolExecutor(max_workers=init_cores, mp_context=context) as pool:
+                futures = [
+                    pool.submit(
+                        _vi_init_worker,
+                        model_bytes,
+                        fit_kwargs,
+                        starts[chain],
+                        seeds[chain],
+                    )
+                    for chain in range(chains)
+                ]
+                results = [future.result() for future in futures]
+
+        for chain, result in enumerate(results):
+            result["start"] = starts[chain]
+            result["seed"] = seeds[chain]
+            if self.verbose:
+                print(
+                    f"Chain {chain}: VI stopped after {result['n_iter']} iterations "
+                    + f"with loss = {result['loss']:.4g}"
+                )
+        return results
 
     def sample(
         self,
@@ -613,18 +877,25 @@ class BaseModel(ABC):
         chains: int = 4,
         nuts_kwargs: Optional[dict] = None,
         nutpie_kwargs: Optional[dict] = None,
+        permute_start: bool = True,
+        init_cores: Optional[int] = None,
+        start_spread: Optional[dict[str, Iterable[float]]] = None,
         **kwargs,
     ):
         """Sample posterior distribution using MCMC.
 
-        :param init: Initialization strategy. If "custom", start each chain from a different sample of a
-            variational inference approximation (see :func:`fit`), and, for `nuts_sampler="pymc"`, also
-            initialize the NUTS mass matrix from the approximation. Otherwise, the strategy is passed to
-            :func:`pymc.sample` (it is ignored by nutpie, which uses its own initialization), defaults to "custom"
+        :param init: Initialization strategy. If "custom", run an independent variational inference (VI)
+            fit for each chain (see :func:`fit`) and start each chain from the mean of its own VI
+            approximation. Each fit uses a different random seed and, if `permute_start` is True, a
+            different permutation of the cloud order in the VI starting point (`init_kwargs["start"]`).
+            For `nuts_sampler="pymc"`, the NUTS mass matrix is initialized from the first chain's VI
+            approximation. Otherwise, the strategy is passed to :func:`pymc.sample` (it is ignored by
+            nutpie, which uses its own initialization), defaults to "custom"
         :type init: str, optional
-        :param n_init: Number of initialization iterations, defaults to 20_000
+        :param n_init: Maximum number of VI iterations of each initialization, defaults to 20_000
         :type n_init: int, optional
-        :param init_kwargs: Keyword arguments passed to :func:`fit`, defaults to None
+        :param init_kwargs: Keyword arguments passed to :func:`fit` for each initialization (except
+            `draws` and `compute_log_likelihood`, which are ignored), defaults to None
         :type init_kwargs: Optional[dict], optional
         :param nuts_sampler: NUTS sampler, one of "pymc", "nutpie", "numpyro", or "blackjax", defaults to "nutpie"
         :type nuts_sampler: Optional[str], optional
@@ -636,6 +907,27 @@ class BaseModel(ABC):
         :type nuts_kwargs: Optional[dict], optional
         :param nutpie_kwargs: Keyword arguments passed to :func:`compile_pymc_model`, defaults to None
         :type nutpie_kwargs: Optional[dict], optional
+        :param permute_start: If True and `init="custom"`, give each chain's VI fit a different
+            order of the clouds in its starting point: a different permutation of every
+            `init_kwargs["start"]` entry with one value per cloud, and of the `start_spread` values.
+            This places the clouds at different depths along the line of sight in different chains, so
+            the chains can find solutions with different cloud orders. If there are at least as many
+            chains as orders, every order is used (and repeated); otherwise, each chain gets a different
+            random order. The first chain keeps the given order. A warning is raised if any order starts
+            fewer than two chains. Set to False to give every chain the same order, defaults to True
+        :type permute_start: bool, optional
+        :param init_cores: Number of VI initializations to run in parallel (in separate processes). If
+            None, use `cores` (if given) or `chains`, limited by the number of CPUs. Use 1 to run them
+            one after the other in this process. In a script (not a notebook), parallel initializations
+            require the usual `if __name__ == "__main__":` guard, defaults to None
+        :type init_cores: Optional[int], optional
+        :param start_spread: Only used if `init="custom"`. Keys are parameter names (e.g., `velocity_norm`)
+            and values are lower and upper limits. The range between the limits is split into
+            `n_clouds` equal sub-ranges, and each chain's VI fit starts one cloud at a random value in
+            each sub-range, with the clouds in the chain's order (see `permute_start`). So the starting
+            values differ between chains, but the clouds of each chain are always spread out. These
+            override the same keys in `init_kwargs["start"]`, defaults to None
+        :type start_spread: Optional[dict[str, Iterable[float]]], optional
         :param `**kwargs`: Additional arguments passed to :func:`pymc.sample` (or :func:`nutpie.sample`)
         """
 
@@ -660,37 +952,44 @@ class BaseModel(ABC):
         initial_points = None
         step = None
         if init == "custom":
-            # we only need the approximation, so skip the log-likelihood
-            fit_kwargs = {"compute_log_likelihood": False, **init_kwargs}
-            self.fit(n=n_init, draws=chains, **fit_kwargs)
-            # The VI draws are not the result of sample(). Drop them, so that a failure
-            # below does not leave a single-chain trace without a log-likelihood.
-            self.trace = None
+            # check that every order of the clouds starts enough chains
+            if (
+                permute_start
+                and self.n_clouds > 1
+                and (start_spread is not None or "start" in init_kwargs)
+            ):
+                check_chains_per_order(chains, self.n_clouds)
 
-            # Initialize the NUTS mass matrix from the VI approximation
+            self.init_fits = self._vi_inits(
+                chains,
+                n_init,
+                init_kwargs,
+                permute_start=permute_start,
+                init_cores=init_cores if init_cores is not None else kwargs.get("cores"),
+                start_spread=start_spread,
+            )
+
+            # Initialize the NUTS mass matrix from the first VI approximation
             if nuts_sampler == "pymc":
-                std_apoint = self.fit_std[-1]
+                std_apoint = self.init_fits[0]["std"]
                 cov = std_apoint**2
-                mean = self.fit_mean[-1]
+                mean = self.init_fits[0]["mean"]
                 n = len(cov)
                 potential = quadpotential.QuadPotentialDiagAdapt(n, mean, cov, 50)
                 with self.model:
                     step = pm.NUTS(potential=potential, **nuts_kwargs)
 
-            # Draw one starting point per chain from the VI approximation, keeping
+            # Start each chain from the mean of its own VI approximation, keeping
             # only the free (value) variables. Transformed names (e.g., "x_log__")
             # are accepted by the pymc, nutpie, and JAX initial point functions.
-            vi_draws = self.approx.sample(
-                draws=chains, random_seed=self.seed, return_inferencedata=False
-            )
             value_var_names = set(var.name for var in self.model.value_vars)
             initial_points = [
                 {
                     name: value
-                    for name, value in vi_draws.point(i).items()
+                    for name, value in init_fit["point"].items()
                     if name in value_var_names
                 }
-                for i in range(chains)
+                for init_fit in self.init_fits
             ]
 
         if nuts_sampler == "nutpie":
@@ -780,7 +1079,12 @@ class BaseModel(ABC):
         Adds new groups to the `trace` called `solution_{idx}` with the label-corrected posterior
         samples of each unique solution. Access them like `model.trace["solution_0"]` or
         `model.trace.solution_0`. Note that ArviZ functions select a group with the `group` argument,
-        e.g., `arviz.summary(model.trace, group="solution_0")`.
+        e.g., `arviz.summary(model.trace, group="solution_0")`. By default, chains with the clouds in a
+        different order are different solutions if the order changes the fit: if the trace has a
+        log-likelihood, chains whose cloud orders give the same BIC within `bic_threshold` (default 2)
+        are merged into one solution, with their clouds reordered (see :func:`cluster_posterior`).
+        If the trace has a log-likelihood, the solutions are sorted by increasing BIC, so `solution_0`
+        has the lowest (best) BIC.
 
         :param kwargs: Keyword arguments passed to :func:`cluster_posterior`
         """
@@ -791,6 +1095,16 @@ class BaseModel(ABC):
 
         self.solutions = []
         posterior = self.trace["posterior"].to_dataset()
+
+        # mean log-likelihood of each chain, to check whether different cloud orders are needed
+        chain_lnlike = None
+        if "log_likelihood" in self.trace.children:
+            chain_lnlike = {
+                chain: self.mean_lnlike(chain=[chain])
+                for chain in posterior.chain.data
+            }
+        kwargs.setdefault("chain_lnlike", chain_lnlike)
+
         solutions = cluster_posterior(
             posterior,
             self.n_clouds,
@@ -801,6 +1115,17 @@ class BaseModel(ABC):
         if len(solutions) < 1 and self.verbose:  # pragma: no cover
             print("No solution found!")
 
+        # sort solutions by increasing BIC
+        self.solution_bics = []
+        if "log_likelihood" in self.trace.children:
+            bics = [
+                self.bic(chain=list(solution["label_orders"].keys()))
+                for solution in solutions
+            ]
+            order = np.argsort(bics, kind="stable")
+            solutions = [solutions[idx] for idx in order]
+            self.solution_bics = [bics[idx] for idx in order]
+
         # convergence checks
         if self.verbose:
             if len(solutions) == 1:
@@ -808,9 +1133,11 @@ class BaseModel(ABC):
             elif len(solutions) > 1:  # pragma: no cover
                 print(f"GMM found {len(solutions)} unique solutions")
                 for solution_idx, solution in enumerate(solutions):
-                    print(
-                        f"Solution {solution_idx}: chains {list(solution['label_orders'].keys())}"
-                    )
+                    message = f"Solution {solution_idx}: chains {list(solution['label_orders'].keys())}"
+                    message += f", label order {list(solution['label_order'])}"
+                    if len(self.solution_bics) > 0:
+                        message += f", BIC = {self.solution_bics[solution_idx]:.3e}"
+                    print(message)
 
         assigned_chains = []
         for solution in solutions:
@@ -830,7 +1157,7 @@ class BaseModel(ABC):
                 print(f"Label order mismatch in solution {solution_idx}")
                 for chain, label_order in solution["label_orders"].items():
                     print(f"Chain {chain} order: {label_order}")
-                print(f"Adopting (first) most common order: {solution['label_order']}")
+                print(f"Adopting the most common order: {solution['label_order']}")
 
             # Add solution to the trace as a new group
             self.trace[f"solution_{solution_idx}"] = xr.DataTree(

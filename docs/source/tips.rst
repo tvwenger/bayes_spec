@@ -41,7 +41,7 @@ For NUTS, there are several hyper-parameters, including ``nuts_sampler``, the NU
 
 * The ``bayes_spec`` default sampler is ``nutpie`` (``nuts_sampler="nutpie"``). The ``pymc``, ``numpyro``, and ``blackjax`` samplers are also available (see :doc:`notebooks/other_samplers`).
 
-* The ``bayes_spec`` default initialization strategy is ``init="custom"``, which first approximates the posterior with VI and then starts each Markov chain from a different VI posterior sample. With ``nuts_sampler="pymc"``, the VI approximation also initializes the NUTS mass matrix. This tends to be good for many models (especially when ``init_kwargs`` are set from the VI experiments described above), but the user should also explore how different initialization strategies affect their results. In particular, the user may wish to try ``init="auto"``, which uses the sampler's own initialization (for ``nuts_sampler="pymc"``, other ``pymc`` strategies like ``init="jitter+adapt_diag"`` are also available).
+* The ``bayes_spec`` default initialization strategy is ``init="custom"``, which runs an independent VI approximation of the posterior for each Markov chain (in parallel, on ``init_cores`` processes) and starts each chain from the mean of its own approximation. Each VI fit uses a different random seed and, by default (``permute_start=True``), a different permutation of the cloud order in ``init_kwargs["start"]``, so different chains can find solutions with different cloud orders along the line of sight. With ``nuts_sampler="pymc"``, the first VI approximation also initializes the NUTS mass matrix. This tends to be good for many models (especially when ``init_kwargs`` are set from the VI experiments described above), but the user should also explore how different initialization strategies affect their results. In particular, the user may wish to try ``init="auto"``, which uses the sampler's own initialization (for ``nuts_sampler="pymc"``, other ``pymc`` strategies like ``init="jitter+adapt_diag"`` are also available).
 
 * The number of chains should be set as high as allowed by the machine. Ideally, the number of chains should equal the number of available CPU cores. Be sure to also set ``cores`` to the same number in order to sample all chains in parallel.
 
@@ -66,6 +66,8 @@ There are several diagnostics that the user should check to ensure that MCMC has
 
 * Posterior predictive checks. The user should generate posterior predictive samples and ensure that they reasonably represent the data.
 
+* Solutions. :func:`solve` groups chains that found the same posterior distribution into solutions. By default (``split_label_orders=True``), chains that have the clouds in a different order are different solutions if the order changes the fit, since the order of the clouds along the line of sight changes the model when clouds overlap. Chains whose cloud orders give the same BIC within ``bic_threshold`` (default ``2``) are merged into one solution, with their clouds reordered to the most common order among them (ties go to the order with the lowest BIC). If the order never matters for your model, pass ``split_label_orders=False`` to reorder the clouds of every chain in a solution to the most common order. The solutions are sorted by increasing BIC (``model.solution_bics``), so ``solution_0`` has the lowest (best) BIC. With ``permute_start=True``, each cloud order can have few chains; pass ``min_chains=1`` to keep solutions with a single chain (but ``r_hat`` needs several chains).
+
 Optimization
 ------------
 
@@ -74,13 +76,22 @@ In general, once you have tuned the VI and MCMC hyper-parameters as described ab
 Other Tips and Tricks
 ---------------------
 
-* Like any model fitting algorithm, MCMC methods are sensitive to the "initial guess". For a Bayesian model, this typically means having good prior distribution specifications (see above). Additionally, the user may wish to specify more specific initial values for certain model parameters in order to aid in sampling efficiency. A notable example is in the spectral centroid parameter (i.e., ``velocity`` or ``frequency``). We can "trick" MCMC into exploring this parameter space by initializing the Markov chains across a range of velocities. For example, in the ``GaussModel`` used in :doc:`notebooks/basic_tutorial`, the normalized ``velocity_norm`` parameter has a Beta prior distribution between zero and one. We can start VI with each cloud's ``velocity_norm`` equidistant between ``0.1`` and ``0.9``, so the initial ``velocity`` values are spread across the width of the ``velocity`` prior distribution. With the default ``init="custom"``, each Markov chain then starts from a sample of this VI approximation.
+* Like any model fitting algorithm, MCMC methods are sensitive to the "initial guess". For a Bayesian model, this typically means having good prior distribution specifications (see above). Additionally, the user may wish to specify more specific initial values for certain model parameters in order to aid in sampling efficiency. A notable example is in the spectral centroid parameter (i.e., ``velocity`` or ``frequency``). We can "trick" MCMC into exploring this parameter space by initializing the Markov chains across a range of velocities. For example, in the ``GaussModel`` used in :doc:`notebooks/basic_tutorial`, the normalized ``velocity_norm`` parameter has a Beta prior distribution between zero and one. We can start VI with each cloud's ``velocity_norm`` equidistant between ``0.1`` and ``0.9``, so the initial ``velocity`` values are spread across the width of the ``velocity`` prior distribution. With the default ``init="custom"``, each Markov chain then starts from the mean of its own VI approximation, and the starting velocities are assigned to the clouds in a different order for each chain (set ``permute_start=False`` to keep the given order). Alternatively, pass ``start_spread={"velocity_norm": [0.1, 0.9]}`` to :func:`sample` to split the range into ``n_clouds`` equal sub-ranges and start one cloud at a random velocity in each sub-range, with the clouds in a different order for each chain. The starting velocities differ between chains, but the clouds of each chain are always spread out. Every order of the clouds should start at least two chains, so use at least ``2 * n_clouds!`` chains (e.g., 12 chains for three clouds); :func:`sample` warns if there are fewer.
 
 .. code-block:: python
 
+    # the same starting velocities in every chain, in a different order for each chain
     model.sample(
         init="custom",
+        chains=12,
         init_kwargs={"start": {"velocity_norm": np.linspace(0.1, 0.9, model.n_clouds)}},
+    )
+
+    # random, spread-out starting velocities, in a different order for each chain
+    model.sample(
+        init="custom",
+        chains=12,
+        start_spread={"velocity_norm": [0.1, 0.9]},
     )
 
 Alternatively, initial values can be set in the model definition with the ``initval`` argument (e.g., ``pm.Beta("velocity_norm", alpha=2.0, beta=2.0, dims="cloud", initval=np.linspace(0.1, 0.9, self.n_clouds))``), which sets the default starting point for VI and for ``init="auto"``.

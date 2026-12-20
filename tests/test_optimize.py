@@ -6,7 +6,10 @@ Trey V. Wenger; tvwenger@gmail.com
 This code is licensed under MIT license (see LICENSE for details)
 """
 
+import warnings
+
 import numpy as np
+import pytest
 
 import bayes_spec.base_model
 from bayes_spec import SpecData, Optimize
@@ -199,3 +202,15 @@ def test_optimize_smc():
         approx=False,
         smc=True,
     )
+
+
+def test_check_chains():
+    # every order of up to max_n_clouds clouds should start at least two chains
+    opt = Optimize(GaussModel, _DATA, max_n_clouds=3, verbose=True)
+    with pytest.warns(UserWarning, match="Use at least 12 chains"):
+        opt._check_chains({"chains": 8})
+    with warnings.catch_warnings():
+        warnings.simplefilter("error", UserWarning)
+        opt._check_chains({"chains": 12})
+        opt._check_chains({"chains": 8, "permute_start": False})
+        opt._check_chains({"chains": 8, "init": "auto"})

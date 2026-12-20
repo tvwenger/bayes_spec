@@ -7,12 +7,58 @@ Trey V. Wenger; tvwenger@gmail.com
 This code is licensed under MIT license (see LICENSE for details)
 """
 
-from typing import Iterable
+from typing import Iterable, Optional
 
 import numpy as np
 import xarray
 from scipy.stats import mode
 from sklearn.mixture import GaussianMixture
+
+
+def merge_equivalent_label_orders(
+    groups: list[dict], chain_lnlike: dict, bic_threshold: float = 2.0
+) -> list[tuple[dict, tuple]]:
+    """Merge groups of chains with different label orders if their BICs are the same within
+    `bic_threshold`, since then the order of the clouds does not change how well the model fits
+    the data (e.g., the clouds do not overlap, so the order is only a relabeling). All groups are
+    samples of the same model, so the BIC difference is -2 times the difference of the mean
+    log-likelihoods. Starting from the group with the lowest BIC, every group within `bic_threshold`
+    of it is merged into it, and so on for the remaining groups. Since the merged label orders fit
+    the data equally well, each merged group adopts the most common label order among its chains
+    (ties go to the order with the lowest BIC).
+
+    :param groups: Groups of chains, each a dictionary mapping a chain to its label order. Every chain
+        in a group has the same label order.
+    :type groups: list[dict]
+    :param chain_lnlike: Mean log-likelihood of each chain
+    :type chain_lnlike: dict
+    :param bic_threshold: Groups whose BICs differ by less than this are merged, defaults to 2.0
+    :type bic_threshold: float, optional
+    :return: Merged groups, each with its adopted label order, sorted by increasing BIC
+    :rtype: list[tuple[dict, tuple]]
+    """
+    bics = np.array(
+        [-2.0 * np.mean([chain_lnlike[chain] for chain in group]) for group in groups]
+    )
+    merged = []
+    used = set()
+    for idx in np.argsort(bics, kind="stable"):
+        if idx in used:
+            continue
+        group = dict(groups[idx])
+        members = [idx]
+        used.add(idx)
+        for other in np.argsort(bics, kind="stable"):
+            if other not in used and np.abs(bics[other] - bics[idx]) < bic_threshold:
+                group.update(groups[other])
+                members.append(other)
+                used.add(other)
+        # the most common label order (members are in increasing BIC order, so max() keeps
+        # the lowest-BIC order in a tie)
+        most_common = max(members, key=lambda member: len(groups[member]))
+        preferred_label_order = tuple(next(iter(groups[most_common].values())))
+        merged.append((group, preferred_label_order))
+    return merged
 
 
 def cluster_posterior(
@@ -25,6 +71,10 @@ def cluster_posterior(
     n_init: int = 10,
     kl_div_threshold: float = 0.1,
     seed: int = 1234,
+    split_label_orders: bool = True,
+    chain_lnlike: Optional[dict] = None,
+    bic_threshold: float = 2.0,
+    min_chains: int = 2,
 ) -> list:
     """Identify unique solutions and break the labeling degeneracy. To do so, we
     (1) fit a Gaussian Mixture Model (GMM) to the posterior samples of each chain individually.
@@ -33,8 +83,13 @@ def cluster_posterior(
     part of the same solution. Otherwise, then each chain belongs to a different solution.
     The KL divergence is calculated from samples drawn from the fitted GMMs following the
     Monte Carlo procedure of Hershey & Olson (2007)
-    (3) solve the labeling degeneracy by identifying the most common order of components
-    among chains in each solution.
+    (3) determine the order of the components (clouds) in each chain relative to the GMM clusters
+    (the label order). If `split_label_orders` is True, chains with different label orders belong
+    to different solutions, since the order of the clouds (e.g., along the line of sight) can
+    change the model, unless `chain_lnlike` is given and their BICs are the same within
+    `bic_threshold` (then the order does not matter, so the chains are merged into one solution).
+    Otherwise, solve the labeling degeneracy by identifying the most common label order among
+    chains in each solution and reordering the clouds of the other chains.
 
     :param trace: Posterior samples (e.g., `model.trace["posterior"].to_dataset()`)
     :type trace: xarray.Dataset
@@ -54,6 +109,20 @@ def cluster_posterior(
     :type kl_div_threshold: float, optional
     :param seed: Random seed, defaults to 1234
     :type seed: int, optional
+    :param split_label_orders: If True, chains with different label orders belong to different
+        solutions. If False, the clouds of chains with a different label order are reordered to match
+        the most common label order, which assumes that the order of the clouds does not matter,
+        defaults to True
+    :type split_label_orders: bool, optional
+    :param chain_lnlike: Mean log-likelihood of each chain (keys are the chain coordinates). If given
+        and `split_label_orders` is True, groups of chains with different label orders whose BICs
+        differ by less than `bic_threshold` are merged into one solution
+        (see :func:`merge_equivalent_label_orders`), defaults to None
+    :type chain_lnlike: Optional[dict], optional
+    :param bic_threshold: BIC difference below which different label orders are equivalent, defaults to 2.0
+    :type bic_threshold: float, optional
+    :param min_chains: Minimum number of chains in a solution, defaults to 2
+    :type min_chains: int, optional
     :return: Solutions, where each element is a dictionary containing posterior samples and other statistics
     :rtype: list
     """
@@ -98,12 +167,12 @@ def cluster_posterior(
             if kl_div < kl_div_threshold and ch not in assigned_chains
         ]
 
-        # skip if fewer than two chains are assigned to this solution
-        if len(good_kl_div_chains) < 2:  # pragma: no cover
+        # skip if too few chains are assigned to this solution
+        if len(good_kl_div_chains) < min_chains:  # pragma: no cover
             continue
 
         # get label order of each chain based on this chain's GMM
-        solution = {"label_orders": {}}
+        label_orders = {}
         for chain2 in good_kl_div_chains:
             features = np.array(
                 [
@@ -118,14 +187,35 @@ def cluster_posterior(
 
             # ensure all labels present
             if len(np.unique(label_order)) == len(label_order):
-                solution["label_orders"][chain2] = label_order
+                label_orders[chain2] = label_order
 
-        # save solution only if at least two chains have all labels present
-        if len(solution["label_orders"]) >= 2:
-            solutions.append(solution)
+        # Chains with different label orders have the clouds in a different order.
+        # Split them into different solutions, or keep them together.
+        if split_label_orders:
+            groups = {}
+            for chain2, label_order in label_orders.items():
+                groups.setdefault(tuple(label_order), {})[chain2] = label_order
+            groups = list(groups.values())
+            if chain_lnlike is not None and len(groups) > 1:
+                # keep different label orders apart only if they fit the data differently
+                groups = merge_equivalent_label_orders(
+                    groups, chain_lnlike, bic_threshold=bic_threshold
+                )
+            else:
+                groups = [(group, None) for group in groups]
+        else:
+            groups = [(label_orders, None)]
 
-            # these chains are now assigned
-            assigned_chains += list(solution["label_orders"].keys())
+        for group, preferred_label_order in groups:
+            # save solution only if enough chains have all labels present
+            if len(group) >= min_chains:
+                solution = {"label_orders": group}
+                if preferred_label_order is not None:
+                    solution["preferred_label_order"] = np.array(preferred_label_order)
+                solutions.append(solution)
+
+                # these chains are now assigned
+                assigned_chains += list(group.keys())
 
     # Each solution now has the labeling degeneracy broken, in that
     # each cloud has been assigned to a unique GMM cluster. We must
@@ -140,7 +230,11 @@ def cluster_posterior(
             axis=0,
             return_counts=True,
         )
-        solution["label_order"] = unique_label_orders[np.argmax(counts)]
+        if "preferred_label_order" in solution:
+            # the most common label order among merged label orders that fit equally well
+            solution["label_order"] = solution["preferred_label_order"]
+        else:
+            solution["label_order"] = unique_label_orders[np.argmax(counts)]
 
         # Determine the order of clouds needed to match the adopted label order.
         solution["cloud_orders"] = {}

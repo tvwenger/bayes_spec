@@ -27,7 +27,6 @@ Read below to get started, and check out the tutorials and guides here: https://
   - [Optimization](#optimization)
 - [Models](#models)
   - [`bayes_spec.models.GaussModel`](#bayes_specmodelsgaussmodel)
-  - [`ordered`](#ordered)
   - [`ripples`](#ripples)
 - [Syntax \& Examples](#syntax--examples)
 - [Feedback, Issues, and Contributing](#feedback-issues-and-contributing)
@@ -201,7 +200,7 @@ A step-by-step guide for creating `bayes_spec` models can be found in the docume
 
 ## Posterior Sampling: MCMC
 
-`bayes_spec` can also use MCMC to sample the posterior distribution. MCMC sampling tends to be much slower but also more accurate. Draw posterior samples using MCMC via `model.sample()`. By default, `bayes_spec` uses the [`nutpie`](https://github.com/pymc-devs/nutpie) implementation of the No-U-Turn Sampler, and each chain starts from a sample of a variational inference approximation (`init="custom"`). Since `bayes_spec` uses `pymc` for sampling, several other `pymc` samplers are available (`nuts_sampler="pymc"`, `"numpyro"`, or `"blackjax"`), including GPU samplers (see ["other samplers" example notebook](https://bayes-spec.readthedocs.io/en/stable/notebooks/other_samplers.html)).
+`bayes_spec` can also use MCMC to sample the posterior distribution. MCMC sampling tends to be much slower but also more accurate. Draw posterior samples using MCMC via `model.sample()`. By default, `bayes_spec` uses the [`nutpie`](https://github.com/pymc-devs/nutpie) implementation of the No-U-Turn Sampler, and each chain starts from the mean of its own variational inference approximation (`init="custom"`). Pass `start_spread` (e.g., `start_spread={"velocity_norm": [0.1, 0.9]}`) to start the clouds of each chain at random, spread-out velocities, in a different order for each chain, and use at least `2 * n_clouds!` chains so that every order of the clouds starts at least two chains. Since `bayes_spec` uses `pymc` for sampling, several other `pymc` samplers are available (`nuts_sampler="pymc"`, `"numpyro"`, or `"blackjax"`), including GPU samplers (see ["other samplers" example notebook](https://bayes-spec.readthedocs.io/en/stable/notebooks/other_samplers.html)).
 
 ## Posterior Sampling: SMC
 
@@ -213,7 +212,7 @@ Assuming that we have drawn posterior samples via MCMC or SMC using multiple ind
 
 It is also possible that the model solution is degenerate, the posterior distribution is strongly multi-modal, and each chain converges to different, unique solutions.
 
-`bayes_spec` uses Gaussian Mixture Models (GMMs) to break the labeling degeneracy and identify unique solutions. After sampling, execute `model.solve()` to fit a GMM to the posterior samples of each chain individually. Unique solutions are identified by discrepant GMM fits, and we break the labeling degeneracy by adopting the most common cloud order amongst chains. The user defines which parameters are used for the GMM clustering.
+`bayes_spec` uses Gaussian Mixture Models (GMMs) to break the labeling degeneracy and identify unique solutions. After sampling, execute `model.solve()` to fit a GMM to the posterior samples of each chain individually. Unique solutions are identified by discrepant GMM fits. Chains with the clouds in a different order are also different solutions if the order changes the fit (their BICs differ by more than `bic_threshold`); otherwise, their clouds are reordered to match. The solutions are sorted by BIC, so `solution_0` has the lowest (best) BIC. The user defines which parameters are used for the GMM clustering.
 
 ## Optimization
 
@@ -235,16 +234,6 @@ It is also possible that the model solution is degenerate, the posterior distrib
 | `fwhm`                        | FWHM line width                             | `km s-1`   | $\Delta V \sim {\rm Gamma}(\alpha=2.0, \beta=1.0/p)$     | `25.0`                        |
 | `velocity`                    | Center velocity                             | `km s-1`   | $V_{\rm LSR} \sim p_0 + (p_1 - p_0)\,{\rm Beta}(\alpha=2.0, \beta=2.0)$          | `[-25.0, 25.0]`                 |
 | `baseline_coeffs`             | Normalized polynomial baseline coefficients | ``         | $\beta_i \sim {\rm Normal}(\mu=0.0, \sigma=p_i)$                 | `[1.0]*(baseline_degree + 1)` |
-
-## `ordered`
-
-An additional parameter to `add_priors` is `ordered`. By default, this parameter is `False`, in which case the order of the clouds is arbitrary. Sampling from these models can be challenging due to the labeling degeneracy: if the order of clouds does not matter (i.e., the emission is optically thin), then each Markov chain could decide on a different, equally-valid order of clouds.
-
-If we assume that the emission is optically thin (and thus the order of clouds really is arbitrary), then we can set `ordered=True`, in which case the order of clouds is restricted to be increasing with velocity. This assumption can *drastically* improve sampling efficiency. When `ordered=True`, the `velocity` prior is defined differently, where $p_0$ is the lower limit of the velocity of the first cloud and $p_1$ is the mode of the velocity separation between consecutive clouds:
-
-| Cloud Parameter<br>`variable` | Parameter       | Units    | Prior, where<br>($p_0, p_1, \dots$) = `prior_{variable}`                 | Default<br>`prior_{variable}` |
-| :---------------------------- | :-------------- | :------- | :----------------------------------------------------------------------- | :---------------------------- |
-| `velocity`                    | Center velocity | `km s-1` | $V_i = p_0 + \sum_{j=0}^{i} \delta V_j$, where $\delta V_j \sim {\rm Gamma}(\alpha=2, \beta=1.0/p_1)$ | `[-25.0, 25.0]`                 |
 
 ## `ripples`
 
