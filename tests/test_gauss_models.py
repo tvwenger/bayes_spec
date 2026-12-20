@@ -216,3 +216,72 @@ def test_gauss_model_prior_shape():
 
 def test_gauss_model_pymc():
     _MODEL.sample(nuts_sampler="pymc", tune=100, draws=100)
+
+
+def test_start_permutations():
+    from bayes_spec.base_model import _start_permutations
+
+    rng = np.random.default_rng(1234)
+    # fewer permutations than chains: use them all, first one unchanged
+    perms = _start_permutations(3, 8, rng)
+    assert len(perms) == 8
+    assert perms[0] == (0, 1, 2)
+    assert len(set(perms)) == 6
+    # more permutations than chains: all different, first one unchanged
+    perms = _start_permutations(4, 3, rng)
+    assert len(perms) == 3
+    assert perms[0] == (0, 1, 2, 3)
+    assert len(set(perms)) == 3
+    # a single cloud has a single permutation
+    assert _start_permutations(1, 4, rng) == [(0,)] * 4
+
+
+@pytest.mark.parametrize("init_cores", [1, 2])
+def test_gauss_model_sample_vi_inits(init_cores):
+    # Custom initialization with one VI fit per chain and permuted starting velocities
+    model = GaussModel(_DATA, 2, baseline_degree=0, seed=1234, verbose=True)
+    model.add_priors()
+    model.add_likelihood()
+    model.sample(
+        n_init=1000,
+        tune=100,
+        draws=100,
+        chains=2,
+        cores=2,
+        init_cores=init_cores,
+        init_kwargs={
+            "rel_tolerance": 0.01,
+            "abs_tolerance": 0.1,
+            "learning_rate": 1e-2,
+            "start": {"velocity_norm": [0.25, 0.75]},
+            "compute_log_likelihood": True,  # ignored
+        },
+    )
+    assert len(model.init_fits) == 2
+    assert np.allclose(model.init_fits[0]["start"]["velocity_norm"], [0.25, 0.75])
+    assert np.allclose(model.init_fits[1]["start"]["velocity_norm"], [0.75, 0.25])
+    assert model.init_fits[0]["seed"] != model.init_fits[1]["seed"]
+    for init_fit in model.init_fits:
+        assert "velocity_norm_logodds__" in init_fit["point"]
+        assert init_fit["n_iter"] > 0
+    assert model.trace.posterior.sizes["chain"] == 2
+
+
+def test_gauss_model_sample_vi_inits_no_permute():
+    # Same starting point for every chain
+    model = GaussModel(_DATA, 2, baseline_degree=0, seed=1234, verbose=True)
+    model.add_priors()
+    model.add_likelihood()
+    model.sample(
+        n_init=1000,
+        tune=100,
+        draws=100,
+        chains=2,
+        cores=2,
+        init_cores=1,
+        permute_start=False,
+        nuts_sampler="pymc",
+        init_kwargs={"start": {"velocity_norm": [0.25, 0.75]}},
+    )
+    for init_fit in model.init_fits:
+        assert np.allclose(init_fit["start"]["velocity_norm"], [0.25, 0.75])
