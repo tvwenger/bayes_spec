@@ -820,14 +820,11 @@ class BaseModel(ABC):
                         chain_start[key] = value[list(perm)]
                 starts.append(chain_start)
 
-        # an independent random seed for each chain
-        if self.seed is None:
-            seeds = [None] * chains
-        else:
-            seeds = [
-                int(seq.generate_state(1)[0])
-                for seq in np.random.SeedSequence(self.seed).spawn(chains)
-            ]
+        # an independent random seed for each chain (from fresh entropy if self.seed is None)
+        seeds = [
+            int(seq.generate_state(1)[0])
+            for seq in np.random.SeedSequence(self.seed).spawn(chains)
+        ]
 
         if init_cores is None:
             init_cores = chains
