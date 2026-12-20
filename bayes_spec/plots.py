@@ -10,6 +10,7 @@ from typing import Optional, Iterable
 
 import arviz as az
 from arviz_plots.visuals import labelled_x
+from arviz_stats import kde2d
 from arviz_base.labels import BaseLabeller
 
 from matplotlib.axes import Axes
@@ -141,6 +142,8 @@ def plot_pair(
     kind: str = "scatter",
     reference_values: Optional[dict] = None,
     levels: Iterable[float] = (0.3, 0.6, 0.9),
+    outliers: bool = False,
+    outlier_kwargs: Optional[dict] = None,
     **kwargs,
 ) -> az.PlotMatrix:
     """Helper function to generate sample pair plots.
@@ -160,6 +163,12 @@ def plot_pair(
     :param levels: Probability levels of the contours when `kind="kde"`, each between
         0 and 1, defaults to (0.3, 0.6, 0.9) (30%, 60%, and 90% contours)
     :type levels: Iterable[float], optional
+    :param outliers: If True and `kind="kde"`, plot the samples that fall outside of the
+        outermost contour as points, defaults to False
+    :type outliers: bool, optional
+    :param outlier_kwargs: Keyword arguments passed to :func:`matplotlib.axes.Axes.plot`
+        for the outlier points, defaults to None (small, rasterized black points)
+    :type outlier_kwargs: Optional[dict], optional
     :param `**kwargs`: Additional arguments passed to :func:`arviz.plot_pair`
     :return: ArviZ plot matrix
     :rtype: az.PlotMatrix
@@ -244,6 +253,18 @@ def plot_pair(
         store_artist=False,
     )
 
+    # samples outside of the outermost contour
+    if outliers and kind == "kde":
+        pc.map_triangle(
+            _plot_outliers,
+            triangle="lower",
+            sample_dims=sample_dims,
+            level=max(levels),
+            ignore_aes=pc.aes_set,
+            store_artist=False,
+            **({} if outlier_kwargs is None else outlier_kwargs),
+        )
+
     # reference values with the same shape as the samples, in var_names order
     refs = xr.Dataset(
         {
@@ -271,6 +292,57 @@ def _label_axes(
     target.set_xlabel(labeller.make_label_flat(var_name_x, sel_x, isel_x))
     target.set_ylabel(labeller.make_label_flat(var_name_y, sel_y, isel_y))
     target.label_outer()
+
+
+def _plot_outliers(da_x, da_y, target, sample_dims=None, level=0.9, **kwargs):
+    """Plot the samples outside of the outermost KDE contour on a pair plot panel.
+
+    The KDE and contour level are computed exactly as :func:`arviz.plot_pair` does, and
+    the density at each sample is bilinearly interpolated from the KDE grid.
+    """
+    result = kde2d(da_x, da_y, dim=sample_dims, hdi_probs=[level])
+    density = np.asarray(result["density"].values, dtype=float)
+    x_coords = np.asarray(result["x_coords"].values, dtype=float)
+    y_coords = np.asarray(result["y_coords"].values, dtype=float)
+    threshold = float(np.ravel(result["contours"].values)[0])
+    dx = x_coords[1] - x_coords[0]
+    dy = y_coords[1] - y_coords[0]
+    if not (dx > 0.0 and dy > 0.0):  # pragma: no cover
+        return  # degenerate samples
+
+    da_x, da_y = xr.broadcast(
+        da_x.reset_coords(drop=True), da_y.reset_coords(drop=True)
+    )
+    x = da_x.values.ravel()
+    y = da_y.transpose(*da_x.dims).values.ravel()
+    good = np.isfinite(x) & np.isfinite(y)
+    x, y = x[good], y[good]
+
+    # bilinear interpolation of the density at each sample
+    fx = np.clip((x - x_coords[0]) / dx, 0.0, len(x_coords) - 1.0)
+    fy = np.clip((y - y_coords[0]) / dy, 0.0, len(y_coords) - 1.0)
+    ix = np.minimum(fx.astype(int), len(x_coords) - 2)
+    iy = np.minimum(fy.astype(int), len(y_coords) - 2)
+    tx, ty = fx - ix, fy - iy
+    sample_density = (
+        (1.0 - tx) * (1.0 - ty) * density[ix, iy]
+        + tx * (1.0 - ty) * density[ix + 1, iy]
+        + (1.0 - tx) * ty * density[ix, iy + 1]
+        + tx * ty * density[ix + 1, iy + 1]
+    )
+    outside = sample_density < threshold
+
+    plot_kwargs = {
+        "color": "k",
+        "marker": ".",
+        "markersize": 2,
+        "alpha": 0.5,
+        "linestyle": "none",
+        "rasterized": True,
+        "zorder": 0,
+    }
+    plot_kwargs.update(kwargs)
+    target.plot(x[outside], y[outside], **plot_kwargs)
 
 
 def _plot_reference(da_x, da_y, target):
