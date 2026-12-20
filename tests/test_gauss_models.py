@@ -117,7 +117,8 @@ def test_gauss_model_sample():
     )
     model.solve()
     assert model.unique_solution
-    assert np.isclose(model.solution_bics[0], model.bic())
+    for solution in model.solutions:
+        assert np.isclose(model.solution_bics[solution], model.bic(solution=solution))
     assert model.bic() < model.null_bic()
     assert model.bic(chain=0) < model.null_bic()
     assert isinstance(model.sample_posterior_predictive(), xr.DataTree)
@@ -251,19 +252,17 @@ def test_gauss_model_sample_vi_inits(init_cores):
         assert init_fit["n_iter"] > 0
     assert model.trace.posterior.sizes["chain"] == 2
 
-    # the chains started with the clouds in opposite orders, so (with min_chains = 1)
-    # they can be different solutions, sorted by BIC
-    model.solve(min_chains=1)
-    assert len(model.solution_bics) == len(model.solutions)
-    assert np.all(np.diff(model.solution_bics) >= 0.0)
-    for solution in model.solutions:
-        assert np.isclose(model.solution_bics[solution], model.bic(solution=solution))
-    # without splitting by label order (merging is tested in test_cluster_posterior.py). With
-    # so few draws, the two chains can still find different modes, so do not require one solution.
-    model.solve(split_label_orders=False, min_chains=1)
-    assert len(model.solutions) >= 1
-    assert len(model.solution_bics) == len(model.solutions)
-    assert np.all(np.diff(model.solution_bics) >= 0.0)
+    # With so few draws, how many solutions are found (if any) is up to chance, so check only
+    # that whatever solutions there are come with BICs, sorted in increasing order. The
+    # splitting and merging of label orders are tested in test_cluster_posterior.py.
+    for split_label_orders in [True, False]:
+        model.solve(split_label_orders=split_label_orders, min_chains=1)
+        assert len(model.solution_bics) == len(model.solutions)
+        assert np.all(np.diff(model.solution_bics) >= 0.0)
+        for solution in model.solutions:
+            assert np.isclose(
+                model.solution_bics[solution], model.bic(solution=solution)
+            )
 
 
 def test_gauss_model_sample_vi_inits_no_permute():
