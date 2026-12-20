@@ -7,6 +7,8 @@ Trey V. Wenger; tvwenger@gmail.com
 This code is licensed under MIT license (see LICENSE for details)
 """
 
+import warnings
+
 import pytest
 
 import numpy as np
@@ -129,26 +131,6 @@ def test_gauss_model_sample():
     assert model.solutions == [0]
 
 
-def test_gauss_model_ordered_sample():
-    # Sample single-component ordered model
-    model = GaussModel(_DATA, 1, baseline_degree=0, seed=1234, verbose=True)
-    model.add_priors(ordered=True)
-    model.add_likelihood()
-    model.sample(
-        n_init=10_000,
-        tune=100,
-        draws=100,
-        chains=2,
-        cores=2,
-        init_kwargs={
-            "rel_tolerance": 0.01,
-            "abs_tolerance": 0.1,
-            "learning_rate": 1e-2,
-        },
-    )
-    model.solve()
-
-
 def test_gauss_model_sample_auto():
     # Test "auto" initialization strategy
     _MODEL.sample(init="auto", n_init=1000, tune=100, draws=100, chains=2, cores=2)
@@ -243,21 +225,23 @@ def test_gauss_model_sample_vi_inits(init_cores):
     model = GaussModel(_DATA, 2, baseline_degree=0, seed=1234, verbose=True)
     model.add_priors()
     model.add_likelihood()
-    model.sample(
-        n_init=1000,
-        tune=100,
-        draws=100,
-        chains=2,
-        cores=2,
-        init_cores=init_cores,
-        init_kwargs={
-            "rel_tolerance": 0.01,
-            "abs_tolerance": 0.1,
-            "learning_rate": 1e-2,
-            "start": {"velocity_norm": [0.25, 0.75]},
-            "compute_log_likelihood": True,  # ignored
-        },
-    )
+    # two chains are too few for both orders of two clouds to start two chains
+    with pytest.warns(UserWarning, match="too few"):
+        model.sample(
+            n_init=1000,
+            tune=100,
+            draws=100,
+            chains=2,
+            cores=2,
+            init_cores=init_cores,
+            init_kwargs={
+                "rel_tolerance": 0.01,
+                "abs_tolerance": 0.1,
+                "learning_rate": 1e-2,
+                "start": {"velocity_norm": [0.25, 0.75]},
+                "compute_log_likelihood": True,  # ignored
+            },
+        )
     assert len(model.init_fits) == 2
     assert np.allclose(model.init_fits[0]["start"]["velocity_norm"], [0.25, 0.75])
     assert np.allclose(model.init_fits[1]["start"]["velocity_norm"], [0.75, 0.25])
@@ -298,3 +282,33 @@ def test_gauss_model_sample_vi_inits_no_permute():
     )
     for init_fit in model.init_fits:
         assert np.allclose(init_fit["start"]["velocity_norm"], [0.25, 0.75])
+
+
+def test_gauss_model_sample_start_spread():
+    # Random starting velocities, with the clouds in a different order in each chain
+    model = GaussModel(_DATA, 2, baseline_degree=0, seed=1234, verbose=True)
+    model.add_priors()
+    model.add_likelihood()
+    with warnings.catch_warnings():
+        # four chains are enough for both orders of two clouds to start two chains
+        warnings.simplefilter("error", UserWarning)
+        model.sample(
+            n_init=1000,
+            tune=100,
+            draws=100,
+            chains=4,
+            cores=2,
+            init_cores=1,
+            start_spread={"velocity_norm": [0.2, 0.8]},
+            init_kwargs={"rel_tolerance": 0.01, "abs_tolerance": 0.1},
+        )
+    starts = [init_fit["start"]["velocity_norm"] for init_fit in model.init_fits]
+    for start in starts:
+        # one cloud in each half of the range
+        assert np.sum((start >= 0.2) & (start <= 0.5)) == 1
+        assert np.sum((start >= 0.5) & (start <= 0.8)) == 1
+    # every order of the clouds starts two chains
+    increasing = [bool(start[0] < start[1]) for start in starts]
+    assert sum(increasing) == 2
+    # the starting values differ between chains
+    assert len(set(float(start[0]) for start in starts)) == 4

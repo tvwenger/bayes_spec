@@ -13,6 +13,7 @@ import math
 import multiprocessing
 import os
 from typing import Optional, Iterable
+import warnings
 
 import cloudpickle
 
@@ -160,6 +161,32 @@ def _start_permutations(n_clouds: int, chains: int, rng: np.random.Generator) ->
         if perm not in perms:
             perms.append(perm)
     return perms
+
+
+def check_chains_per_order(chains: int, n_clouds: int, min_chains_per_order: int = 2) -> bool:
+    """Check that there are enough chains for every order of the clouds to start at least
+    `min_chains_per_order` chains (see `permute_start` in :func:`BaseModel.sample`). Warn if not.
+
+    :param chains: Number of chains
+    :type chains: int
+    :param n_clouds: Number of clouds
+    :type n_clouds: int
+    :param min_chains_per_order: Minimum number of chains per cloud order, defaults to 2
+    :type min_chains_per_order: int, optional
+    :return: True if there are enough chains
+    :rtype: bool
+    """
+    n_orders = math.factorial(n_clouds)
+    needed = min_chains_per_order * n_orders
+    if chains < needed:
+        warnings.warn(
+            f"{chains} chains are too few for every one of the {n_orders} orders of {n_clouds} clouds "
+            + f"to start at least {min_chains_per_order} chains. Use at least {needed} chains.",
+            UserWarning,
+            stacklevel=3,
+        )
+        return False
+    return True
 
 
 class BaseModel(ABC):
@@ -734,6 +761,7 @@ class BaseModel(ABC):
         init_kwargs: dict,
         permute_start: bool = True,
         init_cores: Optional[int] = None,
+        start_spread: Optional[dict[str, Iterable[float]]] = None,
     ) -> list[dict]:
         """Run one independent VI fit per chain, for the "custom" initialization of :func:`sample`.
 
@@ -748,6 +776,10 @@ class BaseModel(ABC):
         :param init_cores: Number of fits to run in parallel, defaults to None (one per chain, up to the
             number of CPUs)
         :type init_cores: Optional[int], optional
+        :param start_spread: Keys are parameter names and values are lower and upper limits. The range
+            between the limits is split into `n_clouds` equal sub-ranges, and each chain starts one cloud
+            at a random value in each sub-range, in the chain's order of the clouds, defaults to None
+        :type start_spread: Optional[dict[str, Iterable[float]]], optional
         :return: One summary per chain with keys "start" (the VI starting point), "seed",
             "point" (mean of the approximation, keyed by value variable), "mean" and "std" (flat
             arrays), "n_iter" (number of VI iterations), and "loss" (final loss)
@@ -761,18 +793,31 @@ class BaseModel(ABC):
         fit_kwargs["n"] = n_init
 
         # a different starting point for each chain
-        starts = [start] * chains
-        if permute_start and start is not None and self.n_clouds > 1:
+        if start is None and start_spread is None:
+            starts = [None] * chains
+        else:
             rng = np.random.default_rng(self.seed)
-            perms = _start_permutations(self.n_clouds, chains, rng)
+            if permute_start and self.n_clouds > 1:
+                perms = _start_permutations(self.n_clouds, chains, rng)
+            else:
+                perms = [tuple(range(self.n_clouds))] * chains
             starts = []
             for perm in perms:
                 chain_start = {}
-                for key, value in start.items():
-                    value = np.asarray(value)
-                    if value.ndim > 0 and value.shape[0] == self.n_clouds:
-                        value = value[list(perm)]
-                    chain_start[key] = value
+                # permute the per-cloud start values
+                if start is not None:
+                    for key, value in start.items():
+                        value = np.asarray(value)
+                        if value.ndim > 0 and value.shape[0] == self.n_clouds:
+                            value = value[list(perm)]
+                        chain_start[key] = value
+                # one random start value in each of n_clouds equal sub-ranges between the
+                # limits (so the values are increasing and spread out), in this chain's order
+                if start_spread is not None:
+                    for key, (low, high) in start_spread.items():
+                        edges = np.linspace(low, high, self.n_clouds + 1)
+                        value = edges[:-1] + np.diff(edges) * rng.uniform(size=self.n_clouds)
+                        chain_start[key] = value[list(perm)]
                 starts.append(chain_start)
 
         # an independent random seed for each chain
@@ -837,6 +882,7 @@ class BaseModel(ABC):
         nutpie_kwargs: Optional[dict] = None,
         permute_start: bool = True,
         init_cores: Optional[int] = None,
+        start_spread: Optional[dict[str, Iterable[float]]] = None,
         **kwargs,
     ):
         """Sample posterior distribution using MCMC.
@@ -865,18 +911,26 @@ class BaseModel(ABC):
         :param nutpie_kwargs: Keyword arguments passed to :func:`compile_pymc_model`, defaults to None
         :type nutpie_kwargs: Optional[dict], optional
         :param permute_start: If True and `init="custom"`, give each chain's VI fit a different
-            permutation of the cloud order of every `init_kwargs["start"]` entry with one value per
-            cloud. This places the clouds at different depths along the line of sight in different
-            chains, so the chains can find solutions with different cloud orders. The first chain keeps
-            the given order. Set to False to give every chain the same starting point, e.g., for models
-            whose per-cloud start values do not set the cloud order (such as velocity offsets in a
-            model with `ordered=True`), defaults to True
+            order of the clouds in its starting point: a different permutation of every
+            `init_kwargs["start"]` entry with one value per cloud, and of the `start_spread` values.
+            This places the clouds at different depths along the line of sight in different chains, so
+            the chains can find solutions with different cloud orders. If there are at least as many
+            chains as orders, every order is used (and repeated); otherwise, each chain gets a different
+            random order. The first chain keeps the given order. A warning is raised if any order starts
+            fewer than two chains. Set to False to give every chain the same order, defaults to True
         :type permute_start: bool, optional
         :param init_cores: Number of VI initializations to run in parallel (in separate processes). If
             None, use `cores` (if given) or `chains`, limited by the number of CPUs. Use 1 to run them
             one after the other in this process. In a script (not a notebook), parallel initializations
             require the usual `if __name__ == "__main__":` guard, defaults to None
         :type init_cores: Optional[int], optional
+        :param start_spread: Only used if `init="custom"`. Keys are parameter names (e.g., `velocity_norm`)
+            and values are lower and upper limits. The range between the limits is split into
+            `n_clouds` equal sub-ranges, and each chain's VI fit starts one cloud at a random value in
+            each sub-range, with the clouds in the chain's order (see `permute_start`). So the starting
+            values differ between chains, but the clouds of each chain are always spread out. These
+            override the same keys in `init_kwargs["start"]`, defaults to None
+        :type start_spread: Optional[dict[str, Iterable[float]]], optional
         :param `**kwargs`: Additional arguments passed to :func:`pymc.sample` (or :func:`nutpie.sample`)
         """
 
@@ -901,12 +955,21 @@ class BaseModel(ABC):
         initial_points = None
         step = None
         if init == "custom":
+            # check that every order of the clouds starts enough chains
+            if (
+                permute_start
+                and self.n_clouds > 1
+                and (start_spread is not None or "start" in init_kwargs)
+            ):
+                check_chains_per_order(chains, self.n_clouds)
+
             self.init_fits = self._vi_inits(
                 chains,
                 n_init,
                 init_kwargs,
                 permute_start=permute_start,
                 init_cores=init_cores if init_cores is not None else kwargs.get("cores"),
+                start_spread=start_spread,
             )
 
             # Initialize the NUTS mass matrix from the first VI approximation

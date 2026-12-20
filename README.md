@@ -27,7 +27,6 @@ Read below to get started, and check out the tutorials and guides here: https://
   - [Optimization](#optimization)
 - [Models](#models)
   - [`bayes_spec.models.GaussModel`](#bayes_specmodelsgaussmodel)
-  - [`ordered`](#ordered)
   - [`ripples`](#ripples)
 - [Syntax \& Examples](#syntax--examples)
 - [Feedback, Issues, and Contributing](#feedback-issues-and-contributing)
@@ -235,16 +234,6 @@ It is also possible that the model solution is degenerate, the posterior distrib
 | `fwhm`                        | FWHM line width                             | `km s-1`   | $\Delta V \sim {\rm Gamma}(\alpha=2.0, \beta=1.0/p)$     | `25.0`                        |
 | `velocity`                    | Center velocity                             | `km s-1`   | $V_{\rm LSR} \sim p_0 + (p_1 - p_0)\,{\rm Beta}(\alpha=2.0, \beta=2.0)$          | `[-25.0, 25.0]`                 |
 | `baseline_coeffs`             | Normalized polynomial baseline coefficients | ``         | $\beta_i \sim {\rm Normal}(\mu=0.0, \sigma=p_i)$                 | `[1.0]*(baseline_degree + 1)` |
-
-## `ordered`
-
-An additional parameter to `add_priors` is `ordered`. By default, this parameter is `False`, in which case the order of the clouds is arbitrary. Sampling from these models can be challenging due to the labeling degeneracy: if the order of clouds does not matter (i.e., the emission is optically thin), then each Markov chain could decide on a different, equally-valid order of clouds.
-
-If we assume that the emission is optically thin (and thus the order of clouds really is arbitrary), then we can set `ordered=True`, in which case the order of clouds is restricted to be increasing with velocity. This assumption can *drastically* improve sampling efficiency. When `ordered=True`, the `velocity` prior is defined differently, where $p_0$ is the lower limit of the velocity of the first cloud and $p_1$ is the mode of the velocity separation between consecutive clouds:
-
-| Cloud Parameter<br>`variable` | Parameter       | Units    | Prior, where<br>($p_0, p_1, \dots$) = `prior_{variable}`                 | Default<br>`prior_{variable}` |
-| :---------------------------- | :-------------- | :------- | :----------------------------------------------------------------------- | :---------------------------- |
-| `velocity`                    | Center velocity | `km s-1` | $V_i = p_0 + \sum_{j=0}^{i} \delta V_j$, where $\delta V_j \sim {\rm Gamma}(\alpha=2, \beta=1.0/p_1)$ | `[-25.0, 25.0]`                 |
 
 ## `ripples`
 

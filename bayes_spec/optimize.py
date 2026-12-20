@@ -11,7 +11,7 @@ from typing import Type, Optional, Iterable
 
 import numpy as np
 
-from bayes_spec.base_model import BaseModel
+from bayes_spec.base_model import BaseModel, check_chains_per_order
 
 
 class Optimize:
@@ -142,6 +142,20 @@ class Optimize:
         for n_cloud in self.n_clouds:
             self.models[n_cloud].add_likelihood(*args, **kwargs)
 
+    def _check_chains(self, sample_kwargs: dict):
+        """Warn if there are too few chains for every order of up to `max_n_clouds` clouds to start
+        at least two chains (see `permute_start` in :func:`BaseModel.sample`).
+
+        :param sample_kwargs: Keyword arguments passed to :func:`sample`
+        :type sample_kwargs: dict
+        """
+        if (
+            sample_kwargs.get("init", "custom") == "custom"
+            and sample_kwargs.get("permute_start", True)
+            and self.max_n_clouds > 1
+        ):
+            check_chains_per_order(sample_kwargs.get("chains", 4), self.max_n_clouds)
+
     def fit_all(
         self,
         start_spread: Optional[dict[str, Iterable[float]]] = None,
@@ -149,7 +163,8 @@ class Optimize:
     ):
         """Fit all models using variational inference.
 
-        :param `start_spread`: Keys are parameter names and values are range, defaults to None
+        :param `start_spread`: Keys are parameter names and values are lower and upper limits. The VI fit
+            of each model starts the clouds equally spaced between the limits, defaults to None
         :type start_spread: Optional[dict[str, Iterable[float]]], optional
         :param `**kwargs`: Keyword arguments passed to :func:`model.fit`
         """
@@ -182,7 +197,10 @@ class Optimize:
     ):
         """Sample posterior distribution of all models using MCMC.
 
-        :param `start_spread`: Keys are parameter names and values are range, defaults to None
+        :param `start_spread`: Keys are parameter names and values are lower and upper limits. Each chain
+            starts one cloud at a random value in each of `n_clouds` equal sub-ranges between the limits,
+            with the clouds in a different order in each chain (see `start_spread` and `permute_start` in
+            :func:`sample`), defaults to None
         :type start_spread: Optional[dict[str, Iterable[float]]], optional
         :param sample_kwargs: Keyword arguments passed to :func:`sample`, defaults to None
         :type sample_kwargs: Optional[dict], optional
@@ -196,27 +214,14 @@ class Optimize:
 
         if self.verbose:
             print(f"Null hypothesis BIC = {self.models[1].null_bic():.3e}")
-        if (
-            start_spread is not None and "init_kwargs" not in sample_kwargs
-        ):  # pragma: no cover
-            sample_kwargs["init_kwargs"] = {}
-        if (
-            start_spread is not None and "start" not in sample_kwargs["init_kwargs"]
-        ):  # pragma: no cover
-            sample_kwargs["init_kwargs"]["start"] = {}
+        self._check_chains(sample_kwargs)
 
         for n_cloud in self.n_clouds:
             if self.verbose:
                 print(f"Sampling n_cloud = {n_cloud} posterior...")
 
-            if start_spread is not None:
-                for key, value in start_spread.items():
-                    sample_kwargs["init_kwargs"]["start"][key] = np.linspace(
-                        value[0], value[1], n_cloud
-                    )
-
             try:
-                self.models[n_cloud].sample(**sample_kwargs)
+                self.models[n_cloud].sample(start_spread=start_spread, **sample_kwargs)
                 self.models[n_cloud].solve(**solve_kwargs)
                 if self.verbose:  # pragma: no cover
                     for solution in self.models[n_cloud].solutions:
@@ -296,7 +301,10 @@ class Optimize:
         :type sample_kwargs: Optional[dict], optional
         :param solve_kwargs: Keyword arguments passed to :func:`solve`, defaults to None
         :type solve_kwargs: Optional[dict], optional
-        :param `start_spread`: Keys are parameter names and values are range, defaults to None
+        :param `start_spread`: Keys are parameter names and values are lower and upper limits. The VI fits
+            start equally spaced between the limits. The MCMC chains start one cloud at a random value in
+            each of `n_clouds` equal sub-ranges between the limits, with the clouds in a different order in
+            each chain (see `start_spread` and `permute_start` in :func:`sample`), defaults to None
         :type start_spread: Optional[dict[str, Iterable[float]]], optional
         :param smc: If True, sample all models using SMC, defaults to False
         :type smc: bool, optional
@@ -314,14 +322,8 @@ class Optimize:
 
         if start_spread is not None and "start" not in fit_kwargs:  # pragma: no cover
             fit_kwargs["start"] = {}
-        if (
-            start_spread is not None and "init_kwargs" not in sample_kwargs
-        ):  # pragma: no cover
-            sample_kwargs["init_kwargs"] = {}
-        if (
-            start_spread is not None and "start" not in sample_kwargs["init_kwargs"]
-        ):  # pragma: no cover
-            sample_kwargs["init_kwargs"]["start"] = {}
+        if not smc:
+            self._check_chains(sample_kwargs)
 
         stop = False
         for n_cloud in self.n_clouds:
@@ -350,14 +352,10 @@ class Optimize:
                         # sample with SMC
                         self.models[n_cloud].sample_smc(**sample_kwargs)
                     else:
-                        if start_spread is not None:
-                            for key, value in start_spread.items():
-                                sample_kwargs["init_kwargs"]["start"][key] = (
-                                    np.linspace(value[0], value[1], n_cloud)
-                                )
-
                         # sample with MCMC
-                        self.models[n_cloud].sample(**sample_kwargs)
+                        self.models[n_cloud].sample(
+                            start_spread=start_spread, **sample_kwargs
+                        )
                     self.models[n_cloud].solve(**solve_kwargs)
                     if self.verbose:
                         for solution in self.models[n_cloud].solutions:
@@ -405,13 +403,9 @@ class Optimize:
                         if smc:
                             self.best_model.sample_smc(**sample_kwargs)
                         else:
-                            if start_spread is not None:
-                                for key, value in start_spread.items():
-                                    sample_kwargs["init_kwargs"]["start"][key] = (
-                                        np.linspace(value[0], value[1], best_n_clouds)
-                                    )
-
-                            self.best_model.sample(**sample_kwargs)
+                            self.best_model.sample(
+                                start_spread=start_spread, **sample_kwargs
+                            )
                         self.best_model.solve(**solve_kwargs)
                     except Exception as ex:  # pragma: no cover
                         print(f"!!! EXCEPTION n_cloud = {best_n_clouds} !!!: {ex}")

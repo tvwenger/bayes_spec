@@ -14,6 +14,7 @@ import pymc as pm
 import arviz as az
 
 from bayes_spec import BaseModel, SpecData
+from bayes_spec.base_model import check_chains_per_order
 
 _RNG = np.random.RandomState(seed=1234)
 
@@ -131,3 +132,11 @@ def test_baseline():
     prior_baseline_coeffs = {"observation": [0.0]}
     with pytest.raises(ValueError):
         model.add_priors(prior_baseline_coeffs=prior_baseline_coeffs)
+
+
+def test_check_chains_per_order():
+    # 3 clouds have 6 orders, so 12 chains are needed for 2 chains per order
+    assert check_chains_per_order(12, 3)
+    with pytest.warns(UserWarning, match="Use at least 12 chains"):
+        assert not check_chains_per_order(8, 3)
+    assert check_chains_per_order(1, 1, min_chains_per_order=1)

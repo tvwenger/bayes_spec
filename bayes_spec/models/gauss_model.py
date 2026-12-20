@@ -55,7 +55,6 @@ class GaussModel(BaseModel):
         prior_baseline_coeffs: Optional[Iterable[float]] = None,
         prior_ripple_amplitude: Optional[float] = None,
         prior_ripple_wavenumber: Optional[Iterable[float]] = None,
-        ordered: bool = False,
     ):
         """Add priors to the model.
 
@@ -68,8 +67,7 @@ class GaussModel(BaseModel):
             defaults to 25.0
         :type prior_fwhm: float, optional
         :param prior_velocity: Prior distribution on line centroid velocity (km s-1), where
-            velocity ~ prior_velocity[0] + (prior_velocity[1]-prior_velocity[0])*Beta(alpha=2, beta=2) if :param:ordered is `False`
-            velocity(cloud=N) ~ prior_velocity[0] + sum(velocity(cloud<N)) + Gamma(alpha=2.0, beta=1.0/prior_velocity[1]) if :param:ordered is `True`
+            velocity ~ prior_velocity[0] + (prior_velocity[1]-prior_velocity[0])*Beta(alpha=2, beta=2)
             defaults to [-25.0, 25.0]
         :type prior_velocity: Iterable[float], optional
         :param prior_baseline_coeffs: Width of normal prior distribution on the normalized baseline polynomial
@@ -84,8 +82,6 @@ class GaussModel(BaseModel):
             wavenumber ~ prior_ripple_wavenumber[0] + (prior_ripple_wavenumber[1]-prior_ripple_wavenumber[0])*Beta(alpha=2, beta=2).
             Only used if `ripples=True`. If None, use `[1.0, 10.0]`, defaults to None
         :type prior_ripple_wavenumber: Iterable[float], optional
-        :param ordered: If True, assume ordered velocities, defaults to False
-        :type ordered: bool
         """
 
         # check inputs
@@ -133,26 +129,12 @@ class GaussModel(BaseModel):
             fwhm = pm.Deterministic("fwhm", prior_fwhm * fwhm_norm, dims="cloud")
 
             # Centroid velocity per cloud
-            if ordered:
-                velocity_norm = pm.Gamma(
-                    "velocity_norm", alpha=2.0, beta=1.0, dims="cloud"
-                )
-                velocity_offset = velocity_norm * prior_velocity[1]
-                _ = pm.Deterministic(
-                    "velocity",
-                    prior_velocity[0] + pm.math.cumsum(velocity_offset),
-                    dims="cloud",
-                )
-            else:
-                velocity_norm = pm.Beta(
-                    "velocity_norm", alpha=2.0, beta=2.0, dims="cloud"
-                )
-                _ = pm.Deterministic(
-                    "velocity",
-                    prior_velocity[0]
-                    + (prior_velocity[1] - prior_velocity[0]) * velocity_norm,
-                    dims="cloud",
-                )
+            velocity_norm = pm.Beta("velocity_norm", alpha=2.0, beta=2.0, dims="cloud")
+            _ = pm.Deterministic(
+                "velocity",
+                prior_velocity[0] + (prior_velocity[1] - prior_velocity[0]) * velocity_norm,
+                dims="cloud",
+            )
 
             # Deterministic amplitude per cloud
             _ = pm.Deterministic(
