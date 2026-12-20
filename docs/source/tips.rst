@@ -80,9 +80,18 @@ Other Tips and Tricks
 
 .. code-block:: python
 
+    # the same starting velocities in every chain, in a different order for each chain
     model.sample(
         init="custom",
+        chains=12,
         init_kwargs={"start": {"velocity_norm": np.linspace(0.1, 0.9, model.n_clouds)}},
+    )
+
+    # random, spread-out starting velocities, in a different order for each chain
+    model.sample(
+        init="custom",
+        chains=12,
+        start_spread={"velocity_norm": [0.1, 0.9]},
     )
 
 Alternatively, initial values can be set in the model definition with the ``initval`` argument (e.g., ``pm.Beta("velocity_norm", alpha=2.0, beta=2.0, dims="cloud", initval=np.linspace(0.1, 0.9, self.n_clouds))``), which sets the default starting point for VI and for ``init="auto"``.
