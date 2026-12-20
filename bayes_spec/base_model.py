@@ -238,6 +238,7 @@ class BaseModel(ABC):
         self.init_fits: Optional[list[dict]] = None
         self.trace: Optional[xr.DataTree] = None
         self.solutions: list = []
+        self.solution_bics: list = []
         self._chains_converged: bool = None
 
     @abstractmethod
@@ -1018,7 +1019,12 @@ class BaseModel(ABC):
         Adds new groups to the `trace` called `solution_{idx}` with the label-corrected posterior
         samples of each unique solution. Access them like `model.trace["solution_0"]` or
         `model.trace.solution_0`. Note that ArviZ functions select a group with the `group` argument,
-        e.g., `arviz.summary(model.trace, group="solution_0")`.
+        e.g., `arviz.summary(model.trace, group="solution_0")`. By default, chains with the clouds in a
+        different order are different solutions if the order changes the fit: if the trace has a
+        log-likelihood, chains whose cloud orders give the same BIC within `bic_threshold` (default 2)
+        are merged into one solution, with their clouds reordered (see :func:`cluster_posterior`).
+        If the trace has a log-likelihood, the solutions are sorted by increasing BIC, so `solution_0`
+        has the lowest (best) BIC.
 
         :param kwargs: Keyword arguments passed to :func:`cluster_posterior`
         """
@@ -1029,6 +1035,16 @@ class BaseModel(ABC):
 
         self.solutions = []
         posterior = self.trace["posterior"].to_dataset()
+
+        # mean log-likelihood of each chain, to check whether different cloud orders are needed
+        chain_lnlike = None
+        if "log_likelihood" in self.trace.children:
+            chain_lnlike = {
+                chain: self.mean_lnlike(chain=[chain])
+                for chain in posterior.chain.data
+            }
+        kwargs.setdefault("chain_lnlike", chain_lnlike)
+
         solutions = cluster_posterior(
             posterior,
             self.n_clouds,
@@ -1039,6 +1055,17 @@ class BaseModel(ABC):
         if len(solutions) < 1 and self.verbose:  # pragma: no cover
             print("No solution found!")
 
+        # sort solutions by increasing BIC
+        self.solution_bics = []
+        if "log_likelihood" in self.trace.children:
+            bics = [
+                self.bic(chain=list(solution["label_orders"].keys()))
+                for solution in solutions
+            ]
+            order = np.argsort(bics, kind="stable")
+            solutions = [solutions[idx] for idx in order]
+            self.solution_bics = [bics[idx] for idx in order]
+
         # convergence checks
         if self.verbose:
             if len(solutions) == 1:
@@ -1046,9 +1073,11 @@ class BaseModel(ABC):
             elif len(solutions) > 1:  # pragma: no cover
                 print(f"GMM found {len(solutions)} unique solutions")
                 for solution_idx, solution in enumerate(solutions):
-                    print(
-                        f"Solution {solution_idx}: chains {list(solution['label_orders'].keys())}"
-                    )
+                    message = f"Solution {solution_idx}: chains {list(solution['label_orders'].keys())}"
+                    message += f", label order {list(solution['label_order'])}"
+                    if len(self.solution_bics) > 0:
+                        message += f", BIC = {self.solution_bics[solution_idx]:.3e}"
+                    print(message)
 
         assigned_chains = []
         for solution in solutions:
