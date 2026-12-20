@@ -96,8 +96,8 @@ def test_merge_equivalent_label_orders():
     cloud_orders = [(0, 1)] * 3 + [(1, 0)] * 3
     trace = _trace(cloud_orders)
 
-    # the same fit (BIC difference 0.6): the order does not matter, so one solution,
-    # with the clouds in the order of the lower-BIC chains (0-2)
+    # the same fit (BIC difference 0.6): the order does not matter, so one solution, with the
+    # clouds in the most common order (a tie, so the order of the lower-BIC chains 0-2)
     chain_lnlike = {0: -100.0, 1: -100.0, 2: -100.0, 3: -100.3, 4: -100.3, 5: -100.3}
     solutions = cluster_posterior(
         trace, 2, ["velocity", "fwhm"], n_init=2, chain_lnlike=chain_lnlike
@@ -107,7 +107,7 @@ def test_merge_equivalent_label_orders():
     assert velocity.sizes["chain"] == 6
     assert np.allclose(velocity.sel(cloud=0).mean("draw"), -5.0, atol=0.1)
 
-    # now chains 3-5 have the lower BIC, so their order is adopted
+    # now chains 3-5 have the lower BIC, so their order wins the tie
     chain_lnlike = {0: -100.3, 1: -100.3, 2: -100.3, 3: -100.0, 4: -100.0, 5: -100.0}
     solutions = cluster_posterior(
         trace, 2, ["velocity", "fwhm"], n_init=2, chain_lnlike=chain_lnlike
@@ -135,6 +135,22 @@ def test_merge_equivalent_label_orders():
     assert len(solutions) == 1
 
 
+def test_merge_adopts_most_common_label_order():
+    # chains 0-1 have the lower BIC, but chains 2-5 (the other order) are more common, and the
+    # orders fit equally well (BIC difference 0.6), so the most common order is adopted
+    cloud_orders = [(0, 1)] * 2 + [(1, 0)] * 4
+    trace = _trace(cloud_orders)
+    chain_lnlike = {0: -100.0, 1: -100.0, 2: -100.3, 3: -100.3, 4: -100.3, 5: -100.3}
+    solutions = cluster_posterior(
+        trace, 2, ["velocity", "fwhm"], n_init=2, chain_lnlike=chain_lnlike
+    )
+    assert len(solutions) == 1
+    assert tuple(solutions[0]["label_order"]) == tuple(solutions[0]["label_orders"][2])
+    velocity = solutions[0]["posterior_clustered"]["velocity"]
+    assert velocity.sizes["chain"] == 6
+    assert np.allclose(velocity.sel(cloud=0).mean("draw"), 5.0, atol=0.1)
+
+
 def test_merge_equivalent_label_orders_groups():
     from bayes_spec.cluster_posterior import merge_equivalent_label_orders
 
@@ -150,3 +166,11 @@ def test_merge_equivalent_label_orders_groups():
     group, preferred = merged[1]
     assert sorted(group.keys()) == [2, 3]
     assert preferred == (1, 0, 2)
+
+    # with more chains in the order of group 2, its order is adopted
+    groups = [{0: a, 1: a}, {2: b, 3: b}, {4: c, 5: c, 6: c}]
+    chain_lnlike[6] = -50.5
+    merged = merge_equivalent_label_orders(groups, chain_lnlike, bic_threshold=2.0)
+    group, preferred = merged[0]
+    assert sorted(group.keys()) == [0, 1, 4, 5, 6]
+    assert preferred == (2, 1, 0)

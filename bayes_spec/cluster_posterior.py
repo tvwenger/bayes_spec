@@ -23,7 +23,9 @@ def merge_equivalent_label_orders(
     the data (e.g., the clouds do not overlap, so the order is only a relabeling). All groups are
     samples of the same model, so the BIC difference is -2 times the difference of the mean
     log-likelihoods. Starting from the group with the lowest BIC, every group within `bic_threshold`
-    of it is merged into it, and so on for the remaining groups.
+    of it is merged into it, and so on for the remaining groups. Since the merged label orders fit
+    the data equally well, each merged group adopts the most common label order among its chains
+    (ties go to the order with the lowest BIC).
 
     :param groups: Groups of chains, each a dictionary mapping a chain to its label order. Every chain
         in a group has the same label order.
@@ -32,7 +34,7 @@ def merge_equivalent_label_orders(
     :type chain_lnlike: dict
     :param bic_threshold: Groups whose BICs differ by less than this are merged, defaults to 2.0
     :type bic_threshold: float, optional
-    :return: Merged groups, each with the label order of its lowest-BIC member, sorted by increasing BIC
+    :return: Merged groups, each with its adopted label order, sorted by increasing BIC
     :rtype: list[tuple[dict, tuple]]
     """
     bics = np.array(
@@ -44,12 +46,17 @@ def merge_equivalent_label_orders(
         if idx in used:
             continue
         group = dict(groups[idx])
-        preferred_label_order = tuple(next(iter(groups[idx].values())))
+        members = [idx]
         used.add(idx)
         for other in np.argsort(bics, kind="stable"):
             if other not in used and np.abs(bics[other] - bics[idx]) < bic_threshold:
                 group.update(groups[other])
+                members.append(other)
                 used.add(other)
+        # the most common label order (members are in increasing BIC order, so max() keeps
+        # the lowest-BIC order in a tie)
+        most_common = max(members, key=lambda member: len(groups[member]))
+        preferred_label_order = tuple(next(iter(groups[most_common].values())))
         merged.append((group, preferred_label_order))
     return merged
 
@@ -224,7 +231,7 @@ def cluster_posterior(
             return_counts=True,
         )
         if "preferred_label_order" in solution:
-            # the label order of the chains with the lowest BIC
+            # the most common label order among merged label orders that fit equally well
             solution["label_order"] = solution["preferred_label_order"]
         else:
             solution["label_order"] = unique_label_orders[np.argmax(counts)]

@@ -1157,7 +1157,7 @@ class BaseModel(ABC):
                 print(f"Label order mismatch in solution {solution_idx}")
                 for chain, label_order in solution["label_orders"].items():
                     print(f"Chain {chain} order: {label_order}")
-                print(f"Adopting (first) most common order: {solution['label_order']}")
+                print(f"Adopting the most common order: {solution['label_order']}")
 
             # Add solution to the trace as a new group
             self.trace[f"solution_{solution_idx}"] = xr.DataTree(
